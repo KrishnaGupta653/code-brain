@@ -23,6 +23,7 @@
     "test:watch": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js --watch",
     "clean": "rimraf dist ui/dist",
     "clean:data": "rimraf .codebrain",
+    "benchmark": "node benchmarks/run.mjs",
     "lint": "eslint src --ext .ts",
     "format": "prettier --write 'src/**/*.ts'"
   },
@@ -162,13 +163,9 @@
     "python",
     "ui/dist",
     "vscode-extension",
+    "docs",
     "README.md",
     "LICENSE",
-    "QUICK_SETUP.md",
-    "USER_GUIDE.md",
-    "COMMANDS.md",
-    "BENCHMARKS.md",
-    "COMPARISON.md",
     "SECURITY.md"
   ]
 }

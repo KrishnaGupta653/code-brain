@@ -213,7 +213,7 @@ code-brain export --format json -o my-export.json
 # AI-optimized export with custom name
 code-brain export --format ai --max-tokens 100000 -o ai-context.json
 
-# Compact CBv2 format (10× smaller)
+# Compact CBv2 format (about 10× smaller than json)
 code-brain export --format cbv2 -o compact.json
 
 # Print to stdout (for piping)
@@ -242,7 +242,7 @@ code-brain export --format json -o /path/to/output/export.json
 - **`json`:** Standard JSON format with full metadata
 - **`yaml`:** YAML format for human readability
 - **`ai`:** Optimized for AI consumption with hierarchical structure
-- **`cbv2`:** Compact binary-like format (10× smaller, tuple-based)
+- **`cbv2`:** Compact binary-like format (tuple-based, about 10× smaller than `json`)
 
 **Default Behavior:**
 - Exports are **automatically saved to a file** named after your project
@@ -543,7 +543,6 @@ code-brain clean --path /path/to/project --force
 
 ## See Also
 
-- [README.md](README.md) - Overview and features
+- [README.md](../README.md) - Overview and features
 - [USER_GUIDE.md](USER_GUIDE.md) - Detailed user guide
-- [QUICK_SETUP.md](QUICK_SETUP.md) - Quick start guide
-- [BENCHMARKS.md](BENCHMARKS.md) - Performance benchmarks
+- [BENCHMARKS.md](BENCHMARKS.md) - Measured token use, accuracy and speed

@@ -1,8 +1,8 @@
 # code-brain
 
-**100× fewer tokens. Give AI full codebase context.**
+**A map of your code, for you and your AI assistant.**
 
-`code-brain` is a deterministic codebase intelligence system that transforms multi-language repositories into queryable knowledge graphs. Unlike raw file dumps, code-brain provides structured, AI-ready context with **48-625× token reduction** depending on your use case.
+`code-brain` reads a codebase and records what is in it and how it connects: files, functions, classes, calls and imports. Explore that map in the browser, query it from the terminal, or let an AI assistant ask it questions instead of opening file after file.
 
 ## Why code-brain?
 
@@ -13,8 +13,8 @@
 
 ### The Solution
 - **Structured graph:** Nodes (symbols) + Edges (relationships)
-- **Smart compression:** 48× on full exports, up to 3,600× on queries
-- **Real-time updates:** Incremental changes, not full rebuilds
+- **Short answers:** "who calls this?" takes about 200 tokens instead of the 6,000 to 68,000 needed to read the matching files ([benchmarks](docs/BENCHMARKS.md))
+- **Quick updates:** Only what changed is written, and an open UI refreshes itself
 - **AI-optimized:** Hierarchical exports with importance ranking
 
 ## Quick Start
@@ -83,7 +83,7 @@ Run it inside a project you have already indexed. The assistant can then ask who
   | JSON, YAML, CSS, HTML, Markdown | Listed as files |
 
 - **Calls are matched by name and context, not by a compiler.** When a call could mean several things it is left unresolved rather than guessed, so expect some missing links, mostly on untyped variables.
-- **Size:** this repository indexes in about 6 seconds. The largest tested, 887,000 lines of Python, took about a minute and a 560 MB database.
+- **Size:** this repository indexes in 2 seconds into 12 MB. The largest project tested, 887,000 lines of Python, took 18 seconds and 240 MB, and updates in about 11 seconds.
 - **Secrets and lockfiles are never indexed** (`.env`, private keys, `package-lock.json` and similar).
 - **The UI is only reachable from your own machine.** Set `HOST=0.0.0.0` to expose it, together with `CODE_BRAIN_API_KEY`, because it serves your source code.
 - **Python is optional.** `python3 -m pip install -r python/requirements.txt` adds community detection; everything else works without it.
@@ -108,15 +108,11 @@ Run it inside a project you have already indexed. The assistant can then ask who
 - **Impact Analysis**: Blast radius calculation
 - **Architecture Rules**: Enforce invariants with health scoring
 
-### Performance (v2.0)
-- **10,000× faster BFS**: O(n²) → O(n) optimization
-- **10-333× faster vector search**: sqlite-vec with HNSW indexing
-- **10× token efficiency**: CBv2 compact export format
-- **~500 tokens saved**: Optimized export structure
-- **Hybrid Search**: BM25 + vector similarity for semantic search
+### Search
+- **Full-text search**: BM25 ranking over every symbol
+- **Hybrid search**: Adds vector similarity when embeddings are configured
 
 ### AI Integration
-- **Token Reduction**: 48× on full exports, up to 3,600× on queries 
 - **MCP Server**: Model Context Protocol for AI assistants
 - **Multi-Provider Chat**: Anthropic Claude, OpenAI GPT-4, Ollama (local)
 - **Embeddings**: OpenAI, Anthropic/Voyage, Ollama support
@@ -125,7 +121,7 @@ Run it inside a project you have already indexed. The assistant can then ask who
 ### Performance & Scale
 - **Scalable**: Handles 100K+ node graphs with LOD rendering
 - **Fast Search**: FTS5 full-text search with BM25 ranking
-- **Incremental Updates**: Hash-based change detection (unique to code-brain)
+- **Incremental Updates**: Hash-based change detection; AI summaries and embeddings of unchanged code are kept
 - **Parallel Parsing**: Multi-core processing for large repos
 - **Analytics**: Centrality, community detection, hotspot analysis
 
@@ -141,20 +137,25 @@ Run it inside a project you have already indexed. The assistant can then ask who
 - **SQLite Storage**: Persistent, portable, no external dependencies
 - **Fault Tolerant**: Continues on parse errors with automatic fallback
 
-## Token Reduction Benchmarks
+## Benchmarks
 
-| Scenario | Raw Tokens | code-brain | Reduction |
-|----------|------------|------------|-----------|
-| **Full codebase** | 540,000 | 11,250 | **48×** |
-| **Focused subsystem** | 45,000 | 2,000 | **22.5×** |
-| **Query: "find callers"** | 540,000 | 150 | **3,600×** |
-| **Token-limited export** | 1,250,000 | 4,000 | **312×** |
+Median tokens to answer "who calls this function?", over 100 functions per project:
+
+| Project | code-brain | Search results | Reading the matching files |
+|---|---|---|---|
+| Zod | 215 | 366 | 68,215 |
+| Ajv | 161 | 154 | 6,427 |
+| Python standard library (part) | 170 | 109 | 18,900 |
+| Go `net/http` and others | 207 | 189 | 33,560 |
+
+The answers are about as short as search results, but name the calling function and leave out false matches. Against the TypeScript compiler, 88% (Zod) and 99% (Ajv) of the calls found are correct, and 91 to 92% of all calls are found.
+
+[docs/BENCHMARKS.md](docs/BENCHMARKS.md) has the full results, the method, its limits and how to run it on your own code.
 
 ## Comparison with Alternatives
 
 | Feature | code-brain | Graphify | Sourcegraph | GitHub Copilot |
 |---------|-----------|----------|-------------|----------------|
-| **Token Reduction** | 48-3,600× | 71.5× | N/A | N/A |
 | **PageRank Importance** | ✅ | ❌ | ❌ | ❌ |
 | **Dead Code Detection** | ✅ | ❌ | ❌ | ❌ |
 | **Cycle Detection** | ✅ | ❌ | ✅ | ❌ |
@@ -179,7 +180,6 @@ Run it inside a project you have already indexed. The assistant can then ask who
 - ✅ **Real-time updates** during development
 - ✅ **Chat interface** for natural language queries
 - ✅ **Incremental updates** (hash-based, fast)
-- ✅ **Query-based compression** (up to 3,600× reduction)
 - ✅ **Git integration** (blame, hotspots, churn)
 
 ## Architecture
@@ -577,6 +577,7 @@ The graph server exposes several endpoints:
 ## Documentation
 
 - **[docs/USER_GUIDE.md](docs/USER_GUIDE.md)** - Full user guide
+- **[docs/BENCHMARKS.md](docs/BENCHMARKS.md)** - Measured token use, accuracy and speed
 - **[docs/COMMANDS.md](docs/COMMANDS.md)** - CLI command reference
 - **[SECURITY.md](SECURITY.md)** - Security features
 - **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** - System architecture
@@ -587,7 +588,7 @@ The graph server exposes several endpoints:
 
 ### 1. AI-Assisted Development
 ```bash
-# Give AI full codebase context (48× compression)
+# Give AI an overview of the project
 code-brain export --format ai -o context.json
 cat context.json | your-ai-tool
 
@@ -631,15 +632,6 @@ code-brain query --type orphans
 # Analyze with git history
 code-brain analyze --git
 ```
-
-## Performance
-
-- **Parsing**: 10-50ms per file (tree-sitter), 3-5× faster with parallel parsing
-- **Search**: <50ms with FTS5 full-text search (100× faster than linear)
-- **Analytics**: 1ms with cache (30,000× faster), 2-5s without cache
-- **UI Load**: Instant with LOD system (handles 100K+ nodes)
-- **Graph Resolution**: 80% call resolution with two-pass import analysis
-- **Token Reduction**: 48× on full exports, up to 3,600× on queries
 
 ## Supported Languages
 

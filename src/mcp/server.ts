@@ -77,14 +77,21 @@ type FindDeadExportsInput = z.infer<typeof FindDeadExportsSchema>;
 type AnalyzeImpactInput = z.infer<typeof AnalyzeImpactSchema>;
 type SemanticSearchInput = z.infer<typeof SemanticSearchSchema>;
 
-/** What an assistant needs to refer to a symbol and open it: a unique name, its kind and where it is. */
-function describeNode(node: GraphNode, projectRoot: string) {
-  const file = node.location?.file && path.relative(normalizeProjectRoot(projectRoot), node.location.file);
+/**
+ * What an assistant needs to refer to a symbol and open it: a unique name such as
+ * `src/store.ts#Store.save`, its kind and its lines. The file is only spelled out when
+ * the name doesn't already start with it.
+ */
+export function describeNode(node: GraphNode, projectRoot: string) {
+  const name = node.type === 'file' ? node.name : node.fullName || node.name;
+  const file = node.location?.file ? path.relative(normalizeProjectRoot(projectRoot), node.location.file) : '';
+  const lines = node.location && node.type !== 'file' ? `${node.location.startLine}-${node.location.endLine}` : undefined;
   return {
-    name: node.type === 'file' ? node.name : node.fullName || node.name,
+    name,
     type: node.type,
-    ...(file && { at: node.type === 'file' ? file : `${file}:${node.location!.startLine}-${node.location!.endLine}` }),
-    ...(node.summary && !['unknown', 'Source file'].includes(node.summary) && { summary: node.summary.slice(0, 160) }),
+    ...(file && !name.startsWith(file) && { file }),
+    ...(lines && { lines }),
+    ...(node.summary && !['unknown', 'Source file', 'Test file', 'Config file'].includes(node.summary) && { summary: node.summary.slice(0, 160) }),
   };
 }
 

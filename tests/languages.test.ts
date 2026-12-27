@@ -104,6 +104,16 @@ describe('Cross-file links by language', () => {
     expect([...new Set(links(graph, 'IMPORTS'))].filter((link) => fileNames.has(link.split(' -> ')[1])).sort()).toEqual(imports);
   });
 
+  it('follows renamed base classes and delegation, and ignores built-ins', async () => {
+    const graph = await build({
+      'core.ts': 'export default class Core {\n  addAll() {}\n  find() {}\n  parse() {}\n  toLowerCase() {}\n}\n',
+      'main.ts': "import Base from './core';\nexport class Main extends Base {\n  core = new Base();\n  start(text: string) { this.addAll(); JSON.parse(text); text.toLowerCase(); }\n  find() { return this.core.find(); }\n}\n",
+    });
+    const calls = links(graph, 'CALLS');
+    expect(calls).toContain('main.ts#Main.start -> core.ts#Core.addAll');
+    expect(calls.filter((call) => /parse|toLowerCase|Main.find$/.test(call.split(' -> ')[1]))).toEqual([]);
+  });
+
   it('leaves ambiguous calls unresolved instead of guessing', async () => {
     const graph = await build({
       'a.py': 'class A:\n    def render(self):\n        pass\n',

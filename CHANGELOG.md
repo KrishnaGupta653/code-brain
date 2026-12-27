@@ -3,10 +3,15 @@
 ## [Unreleased]
 
 ### Added
+- `npm run benchmark` measures token use and call-graph accuracy on any indexed project; results are in docs/BENCHMARKS.md and replace the README's earlier, unsupported figures
 - Calls, method owners, inheritance and imports for Python, Go, Java, Rust, C, C++, C#, Ruby, PHP, Kotlin and Scala. Previously only TypeScript and JavaScript files were linked to each other
 - Links between files in the UI now include function calls, not only imports
 
 ### Changed
+- Indexing writes only what changed. On an 887,000-line project a first index went from 59 to 18 seconds and an update from over a minute to 11
+- The database is less than half the size. Existing ones are upgraded automatically, once
+- Symbol IDs no longer depend on line numbers
+- Binary files and files over 2 MB are skipped
 - MCP answers are compact and name every symbol with its file and lines; `project_path` defaults to the current folder
 - `callers` and `callees` return direct calls only, for every definition with that name. Use `impact` for indirect ones
 - AI exports contain the most-used code instead of an alphabetical slice, use short IDs, and stay within `--max-tokens`
@@ -18,6 +23,8 @@
 - An open UI refreshes after `index`, `update` or `watch`, even from another process
 
 ### Fixed
+- Every update discarded AI summaries and embeddings, and made `diff` report the whole project as changed
+- `watch` ignored any project whose path contained "dist"
 - Non-TypeScript files over 32 KB were dropped, and one syntax error discarded a whole file
 - `watch` lost links between files after an edit
 - Large projects: re-indexing time grew with the square of the project size, and deep call chains could overflow the stack
