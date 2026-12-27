@@ -10,6 +10,8 @@
  * - Call count analysis: In/out degree metrics
  */
 
+import fs from 'fs';
+import path from 'path';
 import { GraphModel } from './model.js';
 import { GraphNode } from '../types/models.js';
 
@@ -221,32 +223,48 @@ export class GraphAnalytics {
   }
 
   /**
-   * Detect dead code: functions, methods and classes with no callers that are not
-   * exported/entry points. Other node types have no usage edges to judge them by.
+   * Detect dead code: functions, methods and classes that nothing appears to use.
+   * Deliberately conservative, since a wrong "dead" label invites deleting live code:
+   * a symbol is only reported if its name is never called anywhere and never appears
+   * again in its own file (callbacks, references, decorators).
    */
   detectDeadCode(): Set<string> {
-    // Calls like `this.store.save()` often can't be tied to one definition. Treat any
-    // symbol sharing the called name as possibly used rather than report it as dead.
-    const unresolvedCallNames = new Set(
-      this.graph.getEdges()
-        .filter(e => e.type === 'CALLS_UNRESOLVED')
-        .map(e => (this.graph.getNode(e.to)?.name ?? '').split(/[.:]/).pop()),
-    );
+    const calledNames = new Set<string>();
+    const languagesWithCalls = new Set<string>();
+    for (const edge of this.graph.getEdges()) {
+      if (!['CALLS', 'CALLS_UNRESOLVED', 'TESTS'].includes(edge.type)) continue;
+      calledNames.add((this.graph.getNode(edge.to)?.name ?? '').split(/[.:]/).pop()!);
+      languagesWithCalls.add(path.extname(this.graph.getNode(edge.from)?.location?.file ?? ''));
+    }
 
     const dead = new Set<string>();
+    const fileText = new Map<string, string>();
     for (const node of this.graph.getNodes()) {
       if (!['function', 'method', 'class'].includes(node.type)) continue;
-      if (node.name === 'constructor' || unresolvedCallNames.has(node.name)) continue;
+      if (node.name === 'constructor' || calledNames.has(node.name)) continue;
 
+      const file = node.location?.file ?? '';
       const isExported = node.metadata?.isExported === true;
       const isEntry = node.metadata?.isEntryPoint === true;
-      const isTest = node.type === 'test' || TEST_PATH.test(node.location?.file ?? '');
+      if (isExported || isEntry || TEST_PATH.test(file)) continue;
 
-      if (isExported || isEntry || isTest) continue;
+      // Methods are called from other files, which we can't see without call data.
+      if (node.type === 'method' && !languagesWithCalls.has(path.extname(file))) continue;
 
       const usages = this.graph.getIncomingEdges(node.id)
-        .filter(e => ['CALLS', 'USES', 'REFERENCES', 'ENTRY_POINT', 'EXTENDS', 'IMPLEMENTS'].includes(e.type));
-      if (usages.length === 0) dead.add(node.id);
+        .filter(e => ['USES', 'REFERENCES', 'ENTRY_POINT', 'EXTENDS', 'IMPLEMENTS'].includes(e.type));
+      if (usages.length > 0) continue;
+
+      if (!fileText.has(file)) {
+        try {
+          fileText.set(file, fs.readFileSync(file, 'utf-8'));
+        } catch {
+          fileText.set(file, '');
+        }
+      }
+      const escaped = node.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const mentions = fileText.get(file)!.match(new RegExp(`(?<![\\w$])${escaped}(?![\\w$])`, 'g')) ?? [];
+      if (mentions.length <= 1) dead.add(node.id);
     }
     return dead;
   }

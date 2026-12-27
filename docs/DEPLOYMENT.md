@@ -115,6 +115,10 @@ docker build -t code-brain:1.0.0 .
 docker run -v /path/to/repo:/workspace code-brain:1.0.0 index -p /workspace
 ```
 
+The graph server listens on `127.0.0.1` only, unless `NODE_ENV=production`, `RENDER` or
+`TRUST_PROXY=true` is set, or you choose an address with `HOST`. It serves your source code,
+so set `CODE_BRAIN_API_KEY` whenever it is reachable from other machines.
+
 ### GitHub Actions CI/CD
 
 ```yaml
@@ -305,7 +309,7 @@ kill -9 <PID>
 
 2. **Use focused exports:**
 ```bash
-code-brain export --focus src/api > api-context.json
+code-brain export --focus src/api -o api-context.json
 # ~100KB instead of ~2MB for full export
 ```
 

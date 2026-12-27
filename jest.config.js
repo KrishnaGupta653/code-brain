@@ -1,6 +1,9 @@
 export default {
   preset: 'ts-jest/presets/default-esm',
   testEnvironment: 'node',
+  // Restart the worker after every test file: tree-sitter is a native addon and
+  // returns broken trees when loaded into a second Jest context in one process.
+  workerIdleMemoryLimit: '1MB',
   roots: ['<rootDir>/tests'],
   testMatch: ['**/?(*.)+(spec|test).ts'],
   moduleNameMapper: {

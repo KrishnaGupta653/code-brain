@@ -519,7 +519,7 @@ code-brain analyze --git
 
 ### AI Context Generation
 ```bash
-code-brain export --format ai --max-tokens 100000 > context.json
+code-brain export --format ai --max-tokens 100000 -o context.json
 code-brain chat "summarize the architecture"
 ```
 

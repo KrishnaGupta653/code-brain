@@ -78,8 +78,7 @@ describe('Integration Tests', () => {
 
     const aiParsed = JSON.parse(aiExport);
     expect(aiParsed.exportFormat).toBe('ai');
-    expect(aiParsed.rules).toBeDefined();
-    expect(aiParsed.rules.length).toBeGreaterThan(0);
+    expect(aiParsed.nodes.length).toBeGreaterThan(0);
   });
 
   it('should handle empty repository gracefully', async () => {

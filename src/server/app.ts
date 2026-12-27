@@ -75,8 +75,17 @@ function stripSourceText<T extends { text?: string }>(span: T): T {
 }
 
 function isInsideRoot(projectRoot: string, filePath: string): boolean {
-  const root = path.resolve(projectRoot);
-  const target = path.resolve(filePath);
+  // Compare real paths: the root may be reached through a symlink (/tmp on macOS),
+  // and a symlink inside the root must not expose files outside it.
+  const real = (p: string) => {
+    try {
+      return fs.realpathSync(p);
+    } catch {
+      return path.resolve(p);
+    }
+  };
+  const root = real(projectRoot);
+  const target = real(filePath);
   const relative = path.relative(root, target);
   return Boolean(relative) && !relative.startsWith("..") && !path.isAbsolute(relative);
 }
@@ -133,7 +142,7 @@ function groupEdgesByType(edges: GraphEdge[]): Record<string, number> {
   }, {});
 }
 
-function computeAnalytics(graph: ReturnType<SQLiteStorage["loadGraph"]>) {
+function computeAnalytics(graph: ReturnType<SQLiteStorage["loadGraph"]>, projectRoot: string) {
   const nodes = graph.getNodes();
   const edges = graph.getEdges();
   const degree = new Map<string, number>();
@@ -183,7 +192,7 @@ function computeAnalytics(graph: ReturnType<SQLiteStorage["loadGraph"]>) {
   for (const node of nodes) {
     const file = String(node.metadata?.filePath || node.location?.file || "project");
     const key = file === "project" ? "project" : path.dirname(file);
-    const label = path.relative(process.cwd(), key) || key;
+    const label = key === "project" ? key : path.relative(projectRoot, key) || "(root)";
     if (!communities.has(label)) {
       communities.set(label, []);
     }
@@ -503,7 +512,7 @@ export async function createGraphServer(
   
   let queryEngine = new QueryEngine(graph, storage, activeProjectRoot);
   let graphStats = graph.getStats();
-  let analytics = computeAnalytics(graph);
+  let analytics = computeAnalytics(graph, activeProjectRoot);
   let rankingScores = storage.getRankingScores(resolvedProjectRoot);
   if (rankingScores.length === 0) {
     rankingScores = Object.entries(analytics.importance).map(([nodeId, score]) => ({
@@ -535,13 +544,33 @@ export async function createGraphServer(
     graph = nextGraph;
     activeProjectRoot = nextRoot;
     graphStats = graph.getStats();
-    analytics = computeAnalytics(graph);
+    analytics = computeAnalytics(graph, activeProjectRoot);
     rankingScores = nextRankingScores && nextRankingScores.length > 0
       ? nextRankingScores
       : deriveRankingScores();
     rankingByNode = new Map(rankingScores.map((score) => [score.nodeId, score]));
     queryEngine = new QueryEngine(graph, storage, activeProjectRoot);
   };
+
+  // `index`, `update` and `watch` run in other processes, so notice their writes by
+  // polling the index timestamp, then reload and tell connected browsers.
+  let loadedIndexAt = storage.getIndexState(resolvedProjectRoot)?.lastIndexedAt;
+  const reindexPoll = setInterval(() => {
+    try {
+      const indexedAt = storage.getIndexState(resolvedProjectRoot)?.lastIndexedAt;
+      if (indexedAt === loadedIndexAt) return;
+      loadedIndexAt = indexedAt;
+      if (activeProjectRoot !== resolvedProjectRoot) return; // viewing a GitHub repo
+      activateGraph(
+        useLazyLoading ? storage.loadGraphLevel(resolvedProjectRoot, 0) : storage.loadGraph(resolvedProjectRoot),
+        resolvedProjectRoot,
+      );
+      broadcast({ type: "graph-updated", timestamp: Date.now(), message: "Graph updated" });
+    } catch (error) {
+      logger.debug("Reload after re-index failed", error);
+    }
+  }, 2000);
+  reindexPoll.unref();
 
   logger.info(`Graph loaded with stats: ${JSON.stringify(graphStats)}`);
   if (useLazyLoading) {
@@ -738,11 +767,19 @@ export async function createGraphServer(
       // Order by type so the cap never drops real files in favour of externals, and
       // leave out placeholders for calls that could not be resolved.
       const typeOrder = ['project', 'file', 'class', 'module'];
+      const deadByFile = new Map<string, number>();
+      for (const node of graph.getNodes()) {
+        const file = node.location?.file;
+        if (file && node.metadata?.isDead) deadByFile.set(file, (deadByFile.get(file) || 0) + 1);
+      }
       const fileNodes = graph.getNodes()
         .filter(node => typeOrder.includes(node.type) && !node.fullName?.startsWith('unresolved:'))
         .sort((a, b) => typeOrder.indexOf(a.type) - typeOrder.indexOf(b.type))
         .slice(0, 500)
-        .map(toUiNode);
+        .map(toUiNode)
+        .map((node) => node.type === 'file'
+          ? { ...node, metadata: { ...node.metadata, deadSymbols: deadByFile.get(node.file) || 0 } }
+          : node);
 
       const nodeIds = new Set(fileNodes.map(n => n.id));
       const edges = graph.getEdges()
@@ -1209,6 +1246,7 @@ export async function createGraphServer(
 
       const refreshedGraph = storage.loadGraph(resolvedProjectRoot);
       const refreshedRanking = storage.getRankingScores(resolvedProjectRoot);
+      loadedIndexAt = storage.getIndexState(resolvedProjectRoot)?.lastIndexedAt;
       activateGraph(refreshedGraph, resolvedProjectRoot, refreshedRanking);
 
       res.json({
@@ -1991,6 +2029,8 @@ export async function createGraphServer(
       
       resolve({ server, wss, broadcast });
     });
+
+    server.on("close", () => clearInterval(reindexPoll));
 
     server.on("error", (error) => {
       logger.error("Failed to start graph server", error);

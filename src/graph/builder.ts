@@ -302,7 +302,11 @@ export class GraphBuilder {
         `${filePath}::${symbol.owner || ""}::${symbol.name}`,
         symbolId,
       );
-      this.symbolIdMap.set(`${filePath}::${symbol.name}`, symbolId);
+      // A bare name means the top-level symbol; a method must not replace it.
+      const bareKey = `${filePath}::${symbol.name}`;
+      if (!symbol.owner || !this.symbolIdMap.has(bareKey)) {
+        this.symbolIdMap.set(bareKey, symbolId);
+      }
 
       const fullName = symbol.owner
         ? `${relativePath}#${symbol.owner}.${symbol.name}`
@@ -775,23 +779,35 @@ export class GraphBuilder {
     }
 
     for (const call of symbol.calls || []) {
-      this.addCallEdge(symbolId, filePath, call, importResolverMap, isTestFile);
+      this.addCallEdge(symbolId, filePath, symbol.type === "class" ? symbol.name : symbol.owner, call, importResolverMap, isTestFile);
     }
   }
 
   private addCallEdge(
     fromSymbolId: string,
     filePath: string,
+    owner: string | undefined,
     call: ParsedCall,
     importResolverMap: Map<string, { resolvedFilePath: string; exportName: string }>,
     isTestFile: boolean,
   ): void {
-    // First, check if the call target is in the import resolver map
-    const importResolution = importResolverMap.get(call.name);
+    // `this.method()` and `Class.method()` name their target exactly, so try those
+    // before matching on the bare method name.
+    const receiver = call.fullName.match(/^([A-Za-z_$][\w$]*)\.[\w$]+$/)?.[1];
+    const receiverImport = receiver ? importResolverMap.get(receiver) : undefined;
+    let localTarget =
+      receiver === "this" && owner
+        ? this.symbolIdMap.get(`${filePath}::${owner}::${call.name}`)
+        : receiverImport
+          ? this.symbolIdMap.get(`${receiverImport.resolvedFilePath}::${receiverImport.exportName}::${call.name}`)
+          : receiver
+            ? this.symbolIdMap.get(`${filePath}::${receiver}::${call.name}`)
+            : undefined;
+
+    // Next, check if the call target is in the import resolver map
+    const importResolution = receiver === "this" ? undefined : importResolverMap.get(call.name);
     
-    let localTarget: string | undefined;
-    
-    if (importResolution) {
+    if (!localTarget && importResolution) {
       // Resolve using import information
       localTarget = this.symbolIdMap.get(
         `${importResolution.resolvedFilePath}::${importResolution.exportName}`
@@ -919,7 +935,7 @@ export class GraphBuilder {
       };
     }
 
-    if (resolvedPath && fs.existsSync(resolvedPath)) {
+    if (resolvedPath && fs.existsSync(resolvedPath) && fs.statSync(resolvedPath).isFile()) {
       const fileId = stableId("file", resolvedPath);
       if (!this.graph.getNode(fileId)) {
         this.graph.addNode(

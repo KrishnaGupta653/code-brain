@@ -51,7 +51,7 @@ export async function analyzeCommand(
 
     // Count unresolved calls
     const edges = graph.getEdges();
-    report.quality.unresolvedCalls = edges.filter(e => e.type === 'CALLS' && !e.resolved).length;
+    report.quality.unresolvedCalls = edges.filter(e => e.type === 'CALLS_UNRESOLVED').length;
 
     // Find hotspots (high-degree nodes)
     const nodes = graph.getNodes();

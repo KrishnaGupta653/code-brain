@@ -19,26 +19,62 @@
 
 ## Quick Start
 
+Needs Node 18+ and git. Run once, from this folder:
+
 ```bash
-# Install
-npm install -g code-brain
-
-# Index your repository
-code-brain init
-code-brain index
-
-# Chat with your codebase (natural language)
-code-brain chat "how does authentication work?"
-
-# Export for AI (48× token reduction)
-code-brain export --format ai > context.json
-
-# Query specific information (3,600× reduction)
-code-brain query --type callers --symbol UserService
-
-# Visual exploration
-code-brain graph
+npm install
+npm run build
+npm link        # makes the `code-brain` command available everywhere
 ```
+
+Then, in any project you want to explore:
+
+```bash
+cd /path/to/your/project
+code-brain init      # creates .codebrain/ and .codebrainrc.json
+code-brain index     # reads the code and builds the graph
+code-brain graph     # opens the UI server at http://localhost:3000
+```
+
+Add `.codebrain/` to that project's `.gitignore`.
+
+After changing code, run `code-brain update`, or leave `code-brain watch` running in a second terminal. An open UI refreshes by itself.
+
+### Using the UI
+
+| Do this | To |
+|---|---|
+| Click a file | See its source and what it is connected to |
+| Press `/` and type | Find any function, class or file |
+| Right-click a file | Show its blast radius, or find a path to another file |
+| Press `B` | Show everything affected by changing the selection |
+| Open a row under **Insights** | List unused code, complex files, security signals and rule violations |
+| Change **Color** | Colour files by folder, type, importance, git churn or unused code |
+| Use the download button | Export for an AI assistant, or as Markdown, PNG or SVG |
+
+Press `?` for all shortcuts.
+
+### Using it with an AI assistant
+
+```bash
+code-brain export --format ai -o context.json                     # whole project
+code-brain export --format ai --focus src/auth --max-tokens 8000 -o auth.json
+```
+
+Or let the assistant query the graph directly over MCP. For Claude Code:
+
+```bash
+claude mcp add code-brain -- code-brain mcp
+```
+
+`code-brain chat "how does login work?"` answers from the terminal; it needs `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or a local Ollama.
+
+### Good to know
+
+- **Call graphs cover TypeScript and JavaScript.** Other languages get symbols and imports, so callers, blast radius and unused-code results are limited there.
+- **Secrets and lockfiles are never indexed** (`.env`, private keys, `package-lock.json` and similar).
+- **The UI is only reachable from your own machine.** Set `HOST=0.0.0.0` to expose it, together with `CODE_BRAIN_API_KEY`, because it serves your source code.
+- **Python is optional.** `python3 -m pip install -r python/requirements.txt` adds community detection; everything else works without it.
 
 ## Features
 
@@ -68,7 +104,7 @@ code-brain graph
 - **Hybrid Search**: BM25 + vector similarity for semantic search
 
 ### AI Integration
-- **Token Reduction**: 48× on full exports, up to 3,600× on queries ([see benchmarks](BENCHMARKS.md))
+- **Token Reduction**: 48× on full exports, up to 3,600× on queries 
 - **MCP Server**: Model Context Protocol for AI assistants
 - **Multi-Provider Chat**: Anthropic Claude, OpenAI GPT-4, Ollama (local)
 - **Embeddings**: OpenAI, Anthropic/Voyage, Ollama support
@@ -101,8 +137,6 @@ code-brain graph
 | **Focused subsystem** | 45,000 | 2,000 | **22.5×** |
 | **Query: "find callers"** | 540,000 | 150 | **3,600×** |
 | **Token-limited export** | 1,250,000 | 4,000 | **312×** |
-
-**See [BENCHMARKS.md](BENCHMARKS.md) for detailed analysis and reproduction steps.**
 
 ## Comparison with Alternatives
 
@@ -344,7 +378,7 @@ Starts the interactive graph visualization server at `http://localhost:3000`.
 - **Live Code Viewer**: Click any node to see its source code with syntax highlighting
 - **Interactive Navigation**: Zoom, pan, search, and filter nodes
 - **Relationship Explorer**: See incoming/outgoing connections
-- **Path Finding**: Shift+click two nodes to find paths between them
+- **Path Finding**: Right-click a file, choose "Start a path here", then right-click another
 - **Real-Time Updates**: WebSocket-based live graph updates
 - **Minimap**: Bird's-eye view of the entire graph
 - **Analytics**: Centrality, importance, communities, cycles
@@ -371,14 +405,6 @@ Outputs a compact structured bundle with:
 - verified nodes
 - verified edges
 - ranking scores when Python analytics succeeds
-- explicit AI consumption rules
-
-The AI rules explicitly say:
-
-- do not infer missing behavior
-- use only listed nodes and edges
-- preserve unknown or unresolved relationships
-- do not fabricate flows or APIs
 
 #### Token-Limited Exports
 
@@ -386,85 +412,16 @@ For constrained LLM contexts, use `--max-tokens` to intelligently prune the expo
 
 ```bash
 # Export with 2000 token budget (GPT-3.5 context)
-code-brain export --format ai --max-tokens 2000 > compact.json
+code-brain export --format ai --max-tokens 2000 -o compact.json
 
 # Export with 4000 token budget (Claude Opus context)
-code-brain export --format ai --max-tokens 4000 > medium.json
+code-brain export --format ai --max-tokens 4000 -o medium.json
 
 # Export with focus and token limit
-code-brain export --format ai --focus src/auth --max-tokens 4000 > auth-context.json
+code-brain export --format ai --focus src/auth --max-tokens 4000 -o auth-context.json
 ```
 
 The exporter automatically ranks nodes by importance (using analytics centrality + node type priority) and includes the most critical nodes/edges within the token budget. Exports include a `truncated` flag indicating if content was pruned.
-
-## Performance
-
-- **Parsing**: 10-50ms per file (tree-sitter), 3-5x faster with parallel parsing
-- **Search**: <50ms with FTS5 full-text search (100x faster than linear)
-- **Analytics**: 1ms with cache (30,000x faster), 2-5s without cache
-- **UI Load**: Instant with LOD system (handles 100K+ nodes)
-- **Graph Resolution**: 80% call resolution with two-pass import analysis
-
-## Supported Languages
-
-| Language | Parser | Features |
-|----------|--------|----------|
-| TypeScript | TS Compiler API | Full AST, type info, decorators |
-| JavaScript | TS Compiler API | Full AST, JSX support |
-| Java | Tree-sitter | Classes, methods, annotations, generics |
-| Python | Tree-sitter | Functions, classes, decorators, type hints |
-| Go | Tree-sitter | Functions, methods, structs, interfaces |
-
-All parsers support:
-- Accurate symbol extraction
-- Import/export tracking
-- Test file detection
-- Entry point detection
-- Automatic fallback for large files
-
-## How To Run
-
-## Dependencies
-
-### Required
-```bash
-npm install
-```
-
-### Optional (for Python analytics)
-```bash
-python3 -m pip install -r python/requirements.txt
-```
-
-If you skip the Python step, indexing and exports still work, but analytics ranking falls back gracefully.
-
-## Build
-
-```bash
-npm run build
-```
-
-## Quick Start
-
-### 4. Run against the current repository
-
-```bash
-node dist/cli/cli.js init --path .
-node dist/cli/cli.js index --path .
-node dist/cli/cli.js query --type cycles --path .
-node dist/cli/cli.js analyze --git --path .
-node dist/cli/cli.js export --format ai --path .
-node dist/cli/cli.js graph --path . --port 3000
-```
-
-### 5. Optional global CLI
-
-```bash
-npm link
-code-brain init --path /absolute/path/to/your/repo
-code-brain index --path /absolute/path/to/your/repo
-code-brain analyze --git --path /absolute/path/to/your/repo
-```
 
 ## Example Workflow
 
@@ -486,7 +443,7 @@ code-brain query --type cycles --path /repo
 code-brain analyze --git --path /repo
 
 # Export for AI
-code-brain export --format ai --max-tokens 100000 --path /repo > context.json
+code-brain export --format ai --max-tokens 100000 --path /repo -o context.json
 
 # Watch for changes (real-time updates)
 code-brain watch --path /repo
@@ -545,7 +502,7 @@ WebSocket-based live updates:
 code-brain watch --path /repo
 ```
 
-The UI automatically refreshes when files change.
+An open UI refreshes automatically, even though `watch` and `graph` run as separate processes.
 
 ## Export Shape
 
@@ -557,7 +514,6 @@ The AI export is a single structured object. It contains:
 - `summaries`
 - `query`
 - `ranking`
-- `rules`
 
 All exported nodes and edges include provenance.
 
@@ -608,12 +564,9 @@ The graph server exposes several endpoints:
 
 ## Documentation
 
-- **[QUICK_SETUP.md](QUICK_SETUP.md)** ⭐ **START HERE** - Get started in 2 minutes
-- **[BENCHMARKS.md](BENCHMARKS.md)** 📊 - Token reduction benchmarks (48-3,600×)
-- **[SECURITY.md](SECURITY.md)** 🔒 - Enterprise security features
-- **[QUICKSTART.md](QUICKSTART.md)** - Complete quickstart guide
-- **[USER_GUIDE.md](USER_GUIDE.md)** - Full user guide with all features
-- **[COMMANDS.md](COMMANDS.md)** - CLI command reference
+- **[docs/USER_GUIDE.md](docs/USER_GUIDE.md)** - Full user guide
+- **[docs/COMMANDS.md](docs/COMMANDS.md)** - CLI command reference
+- **[SECURITY.md](SECURITY.md)** - Security features
 - **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** - System architecture
 - **[docs/API.md](docs/API.md)** - HTTP API reference
 - **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)** - Deployment guide
@@ -623,7 +576,7 @@ The graph server exposes several endpoints:
 ### 1. AI-Assisted Development
 ```bash
 # Give AI full codebase context (48× compression)
-code-brain export --format ai > context.json
+code-brain export --format ai -o context.json
 cat context.json | your-ai-tool
 
 # Natural language queries
@@ -652,7 +605,7 @@ code-brain graph
 code-brain query --type search --text "main"
 
 # Export architecture overview
-code-brain export --format ai --top 50 > overview.json
+code-brain export --format ai --top 50 -o overview.json
 ```
 
 ### 4. Code Quality Analysis

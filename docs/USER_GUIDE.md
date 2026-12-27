@@ -153,19 +153,19 @@ Open `http://localhost:3000` in your browser to explore the interactive graph.
 
 ```bash
 # Export as JSON
-code-brain export --format json > graph.json
+code-brain export --format json -o graph.json
 
 # Export as YAML
-code-brain export --format yaml > graph.yaml
+code-brain export --format yaml -o graph.yaml
 
 # Export for AI (optimized for LLMs)
-code-brain export --format ai > ai-context.json
+code-brain export --format ai -o ai-context.json
 
 # Export with token limit
-code-brain export --format ai --max-tokens 4000 > compact.json
+code-brain export --format ai --max-tokens 4000 -o compact.json
 
 # Export top 50 most important nodes
-code-brain export --format ai --top 50 > top-nodes.json
+code-brain export --format ai --top 50 -o top-nodes.json
 ```
 
 ---
@@ -336,25 +336,25 @@ Options:
 **Examples:**
 ```bash
 # JSON export
-code-brain export --format json > graph.json
+code-brain export --format json -o graph.json
 
 # YAML export
-code-brain export --format yaml > graph.yaml
+code-brain export --format yaml -o graph.yaml
 
 # AI-optimized export
-code-brain export --format ai > ai-context.json
+code-brain export --format ai -o ai-context.json
 
 # With token limit (for GPT-3.5)
-code-brain export --format ai --max-tokens 2000 > compact.json
+code-brain export --format ai --max-tokens 2000 -o compact.json
 
 # Focus on specific module
-code-brain export --format ai --focus src/auth > auth-context.json
+code-brain export --format ai --focus src/auth -o auth-context.json
 
 # Top 50 most important nodes
-code-brain export --format ai --top 50 > top-nodes.json
+code-brain export --format ai --top 50 -o top-nodes.json
 
 # Target specific AI model
-code-brain export --format ai --model gpt-4 --max-tokens 8000 > gpt4-context.json
+code-brain export --format ai --model gpt-4 --max-tokens 8000 -o gpt4-context.json
 ```
 
 ---
@@ -652,7 +652,7 @@ Create this file in your project root to customize behavior:
 Standard JSON export with full graph data.
 
 ```bash
-code-brain export --format json > graph.json
+code-brain export --format json -o graph.json
 ```
 
 **Structure:**
@@ -695,7 +695,7 @@ code-brain export --format json > graph.json
 Human-readable YAML export.
 
 ```bash
-code-brain export --format yaml > graph.yaml
+code-brain export --format yaml -o graph.yaml
 ```
 
 ### AI Format
@@ -703,14 +703,13 @@ code-brain export --format yaml > graph.yaml
 Optimized for LLM consumption with hierarchical structure.
 
 ```bash
-code-brain export --format ai > ai-context.json
+code-brain export --format ai -o ai-context.json
 ```
 
 **Features:**
 - Hierarchical organization (project → modules → symbols)
 - Token budget management
 - Importance-based ranking
-- Explicit AI consumption rules
 - Unresolved call tracking
 
 **Structure:**
@@ -726,11 +725,6 @@ code-brain export --format ai > ai-context.json
   ],
   "symbols": [/* detailed symbol information */],
   "unresolvedCalls": [/* calls to external/unknown code */],
-  "rules": [
-    "Do not infer missing behavior",
-    "Use only listed nodes and edges",
-    "Preserve unknown relationships"
-  ],
   "truncated": false,
   "tokenEstimate": 3500
 }
@@ -740,26 +734,26 @@ code-brain export --format ai > ai-context.json
 
 ```bash
 # For GPT-3.5 (2K context)
-code-brain export --format ai --max-tokens 2000 > compact.json
+code-brain export --format ai --max-tokens 2000 -o compact.json
 
 # For GPT-4 (8K context)
-code-brain export --format ai --max-tokens 8000 > medium.json
+code-brain export --format ai --max-tokens 8000 -o medium.json
 
 # For Claude Opus (100K context)
-code-brain export --format ai --max-tokens 100000 > large.json
+code-brain export --format ai --max-tokens 100000 -o large.json
 ```
 
 **Focused Exports:**
 
 ```bash
 # Focus on authentication module
-code-brain export --format ai --focus src/auth > auth-context.json
+code-brain export --format ai --focus src/auth -o auth-context.json
 
 # Focus on specific file
-code-brain export --format ai --focus src/api/handlers.ts > handlers-context.json
+code-brain export --format ai --focus src/api/handlers.ts -o handlers-context.json
 
 # Focus with token limit
-code-brain export --format ai --focus src/auth --max-tokens 4000 > auth-compact.json
+code-brain export --format ai --focus src/auth --max-tokens 4000 -o auth-compact.json
 ```
 
 ---
@@ -949,10 +943,10 @@ Export only what you need:
 
 ```bash
 # Instead of full export:
-code-brain export --format ai > huge.json
+code-brain export --format ai -o huge.json
 
 # Use focused export:
-code-brain export --format ai --focus src/auth > auth.json
+code-brain export --format ai --focus src/auth -o auth.json
 ```
 
 ### 4. Token Budgets
@@ -1078,7 +1072,7 @@ code-brain index --path /path/to/project
 code-brain graph --path /path/to/project
 
 # 4. Export for analysis
-code-brain export --format json > analysis.json
+code-brain export --format json -o analysis.json
 ```
 
 ### Workflow 2: Daily Development
@@ -1098,7 +1092,7 @@ code-brain graph
 
 ```bash
 # 1. Export for AI
-code-brain export --format ai --max-tokens 4000 > context.json
+code-brain export --format ai --max-tokens 4000 -o context.json
 
 # 2. Feed to AI assistant
 cat context.json | your-ai-tool
@@ -1213,7 +1207,7 @@ jobs:
         run: |
           code-brain init
           code-brain index
-          code-brain export --format json > graph.json
+          code-brain export --format json -o graph.json
       
       - name: Upload artifact
         uses: actions/upload-artifact@v2

@@ -1,9 +1,12 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { execFileSync } from 'child_process';
 import { GraphBuilder } from '../src/graph/index';
 import { Parser } from '../src/parser/index';
+import { GitIntegration } from '../src/git/index';
 import { PythonBridge } from '../src/python/bridge';
+import { scanSourceFiles } from '../src/utils/index';
 
 describe('Regressions', () => {
   let dir: string;
@@ -42,6 +45,52 @@ describe('Regressions', () => {
     expect(Parser.parseFile(write('style.css', '.a { color: red }')).symbols).toEqual([]);
     const swift = Parser.parseFile(write('App.swift', 'func greet() {}\n'));
     expect(swift.symbols.map((symbol) => symbol.name)).toContain('greet');
+  });
+
+  it('resolves this.method() and Class.method() to the right definition', async () => {
+    write('src/helper.ts', 'export function run() {}\nexport class Other { static run() {} }');
+    write('src/app.tsx', `
+      import { run, Other } from './helper';
+      export class App {
+        constructor() { this.run(); }
+        run() { run(); Other.run(); return <Panel />; }
+      }
+      function Panel() { return null; }
+    `);
+    const graph = await new GraphBuilder().buildFromRepository(dir);
+    const name = (id: string) => graph.getNode(id)?.fullName;
+    const calls = graph.getEdges().filter((edge) => edge.type === 'CALLS').map((edge) => `${name(edge.from)} -> ${name(edge.to)}`);
+    expect(calls.sort()).toEqual([
+      'src/app.tsx#App -> src/app.tsx#App.run',
+      'src/app.tsx#App.run -> src/app.tsx#Panel',
+      'src/app.tsx#App.run -> src/helper.ts#Other.run',
+      'src/app.tsx#App.run -> src/helper.ts#run',
+    ]);
+  });
+
+  it('tracks lazy import() calls', () => {
+    const parsed = Parser.parseFile(write('lazy.ts', "export const load = async () => (await import('./other.js')).run();"));
+    expect(parsed.imports.map((entry) => entry.module)).toEqual(['./other.js']);
+  });
+
+  it('reports git churn for absolute paths, including below the git root', async () => {
+    const file = write('pkg/src/a.ts', 'export const a = 1;');
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: dir });
+    git('init', '-q');
+    git('add', '.');
+    git('commit', '-qm', 'one');
+    const stats = await new GitIntegration(path.join(dir, 'pkg')).getFileStats([file]);
+    expect(stats.get(file)?.changeCount).toBe(1);
+  });
+
+  it('honours directory globs and never picks up secrets or lockfiles', () => {
+    ['src/a.ts', 'src/deep/b.ts', 'lib/c.ts', '.env', '.env.local', '.env.example', 'server.pem', 'id_rsa', 'package-lock.json']
+      .forEach((name) => write(name, ''));
+    const scan = (include: string[], exclude: string[]) =>
+      scanSourceFiles(dir, include, exclude).map((file) => path.relative(dir, file)).sort();
+    expect(scan(['src/**'], [])).toEqual(['src/a.ts', 'src/deep/b.ts']);
+    expect(scan(['**'], ['src/**'])).toEqual(['.env.example', 'lib/c.ts']);
+    expect(scan(['**'], [])).toEqual(['.env.example', 'lib/c.ts', 'src/a.ts', 'src/deep/b.ts']);
   });
 
   it('only reports unused, unexported code as dead', async () => {

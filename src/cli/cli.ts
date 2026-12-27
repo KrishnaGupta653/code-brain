@@ -1,3 +1,4 @@
+import path from "path";
 import { Command } from "commander";
 import { initCommand } from "./commands/init.js";
 import { indexCommand } from "./commands/index.js";
@@ -7,6 +8,9 @@ import { exportCommand } from "./commands/export.js";
 import { watchCommand } from "./commands/watch.js";
 import { registerCleanCommand } from "./commands/clean.js";
 import { logger } from "../utils/index.js";
+
+// Node locations and editor links need absolute paths, so `--path .` must not stay relative.
+const resolvePath = (value: string): string => path.resolve(value);
 
 export function setupCLI(): Command {
   const program = new Command();
@@ -19,7 +23,7 @@ export function setupCLI(): Command {
   program
     .command("init")
     .description("Initialize code-brain for a repository")
-    .option("-p, --path <path>", "Project root path", process.cwd())
+    .option("-p, --path <path>", "Project root path", resolvePath, process.cwd())
     .option("--db-path <dbPath>", "Custom database location (useful for network drives or permission issues)")
     .action(async (options) => {
       try {
@@ -33,7 +37,7 @@ export function setupCLI(): Command {
   program
     .command("index")
     .description("Index the repository and build the knowledge graph")
-    .option("-p, --path <path>", "Project root path", process.cwd())
+    .option("-p, --path <path>", "Project root path", resolvePath, process.cwd())
     .option("--git-blame", "Enrich file nodes with git metadata (author, last modified, commit SHA)")
     .option("--no-docs", "Skip documentation ingestion")
     .option("--no-api", "Skip API schema ingestion")
@@ -53,7 +57,7 @@ export function setupCLI(): Command {
   program
     .command("update")
     .description("Update the graph index with repository changes")
-    .option("-p, --path <path>", "Project root path", process.cwd())
+    .option("-p, --path <path>", "Project root path", resolvePath, process.cwd())
     .action(async (options) => {
       try {
         await updateCommand(options.path);
@@ -66,7 +70,7 @@ export function setupCLI(): Command {
   program
     .command("watch")
     .description("Watch the repository and update the graph when files change")
-    .option("-p, --path <path>", "Project root path", process.cwd())
+    .option("-p, --path <path>", "Project root path", resolvePath, process.cwd())
     .option("--interval <ms>", "Polling interval in milliseconds", "1000")
     .action(async (options) => {
       try {
@@ -86,7 +90,7 @@ export function setupCLI(): Command {
   program
     .command("graph")
     .description("Start the interactive graph visualization server")
-    .option("-p, --path <path>", "Project root path", process.cwd())
+    .option("-p, --path <path>", "Project root path", resolvePath, process.cwd())
     .option("--port <port>", "Server port (use 0 for auto-assignment)", "3000")
     .action(async (options) => {
       try {
@@ -107,7 +111,7 @@ export function setupCLI(): Command {
   program
     .command("export")
     .description("Export the code graph in various formats")
-    .option("-p, --path <path>", "Project root path", process.cwd())
+    .option("-p, --path <path>", "Project root path", resolvePath, process.cwd())
     .option("--format <format>", "Export format: json, yaml, ai, cbv2", "json")
     .option("--focus <module>", "Focus on specific module or symbol")
     .option("--max-tokens <number>", "Maximum tokens for AI export (optional)")
@@ -169,7 +173,7 @@ export function setupCLI(): Command {
   program
     .command("query")
     .description("Query the code graph")
-    .option("-p, --path <path>", "Project root path", process.cwd())
+    .option("-p, --path <path>", "Project root path", resolvePath, process.cwd())
     .option("--type <type>", "Query type: search, callers, callees, cycles, dead-exports, orphans, impact, path")
     .option("--text <text>", "Search query text (for search type)")
     .option("--hybrid", "Use hybrid search (BM25 + vector similarity) for search queries")
@@ -198,7 +202,7 @@ export function setupCLI(): Command {
   program
     .command("diff")
     .description("Export only changes since last index")
-    .option("-p, --path <path>", "Project root path", process.cwd())
+    .option("-p, --path <path>", "Project root path", resolvePath, process.cwd())
     .option("--format <format>", "Export format: json, yaml, ai", "ai")
     .option("--since <timestamp>", "Compare against specific timestamp (milliseconds)")
     .option("--output <file>", "Output file (default: stdout)")
@@ -219,7 +223,7 @@ export function setupCLI(): Command {
   program
     .command("analyze")
     .description("Analyze code quality and generate report")
-    .option("-p, --path <path>", "Project root path", process.cwd())
+    .option("-p, --path <path>", "Project root path", resolvePath, process.cwd())
     .option("--git", "Include git statistics")
     .option("--format <format>", "Output format: text or json", "text")
     .action(async (options) => {
@@ -239,7 +243,7 @@ export function setupCLI(): Command {
   program
     .command("ci:impact")
     .description("Analyze impact of changed files (CI/CD)")
-    .option("-p, --path <path>", "Project root path", process.cwd())
+    .option("-p, --path <path>", "Project root path", resolvePath, process.cwd())
     .option("--files <files>", "Comma-separated list of changed files")
     .option("--no-json", "Output text instead of JSON")
     .action(async (options) => {
@@ -258,7 +262,7 @@ export function setupCLI(): Command {
   program
     .command("ci:invariants")
     .description("Check architecture invariants (CI/CD)")
-    .option("-p, --path <path>", "Project root path", process.cwd())
+    .option("-p, --path <path>", "Project root path", resolvePath, process.cwd())
     .option("--no-json", "Output text instead of JSON")
     .action(async (options) => {
       try {
@@ -275,7 +279,7 @@ export function setupCLI(): Command {
   program
     .command("ci:dead-code")
     .description("Find dead code in changed files (CI/CD)")
-    .option("-p, --path <path>", "Project root path", process.cwd())
+    .option("-p, --path <path>", "Project root path", resolvePath, process.cwd())
     .option("--files <files>", "Comma-separated list of changed files")
     .option("--no-json", "Output text instead of JSON")
     .action(async (options) => {
@@ -326,7 +330,7 @@ export function setupCLI(): Command {
   program
     .command("embeddings")
     .description("Generate vector embeddings for semantic search")
-    .option("-p, --path <path>", "Project root path", process.cwd())
+    .option("-p, --path <path>", "Project root path", resolvePath, process.cwd())
     .option("--force", "Regenerate all embeddings")
     .option("--model <model>", "Embedding model to use")
     .option("--provider <provider>", "Embedding provider (openai, anthropic, local)")
@@ -351,7 +355,7 @@ export function setupCLI(): Command {
   program
     .command("chat <question>")
     .description("Ask a natural language question about the codebase")
-    .option("-p, --path <path>", "Project root path", process.cwd())
+    .option("-p, --path <path>", "Project root path", resolvePath, process.cwd())
     .option("--json", "Output structured JSON instead of streaming text")
     .option("--provider <provider>", "AI provider: anthropic, openai, ollama (default: anthropic)")
     .option("--model <model>", "AI model to use (default: claude-sonnet-4-20250514 for anthropic, gpt-4-turbo-preview for openai, llama3 for ollama)")

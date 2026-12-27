@@ -144,7 +144,7 @@ export async function exportCommand(
         top,
         model,
       );
-      output = JSON.stringify(bundle, null, 2);
+      output = JSON.stringify(bundle); // compact: indentation costs an LLM ~30% more tokens
     } else if (format === "cbv2") {
       const bundle = exporter.exportCBv2(
         queryResult,

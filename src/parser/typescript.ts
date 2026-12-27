@@ -315,6 +315,10 @@ export class TypeScriptParser {
             ),
             extendsName: heritage.extendsName,
             implements: heritage.implementsNames,
+            // Constructors and field initializers run as part of `new Class()`.
+            calls: statement.members
+              .filter((member) => ts.isConstructorDeclaration(member) || ts.isPropertyDeclaration(member))
+              .flatMap((member) => this.extractCallsFromNode(member, filePath, sourceFile)),
             isExported,
             summary: this.extractDocSummary(statement, content)?.text,
             decorators,
@@ -590,6 +594,20 @@ export class TypeScriptParser {
               envRef,
             );
           }
+        }
+
+        // Lazy imports: await import("./module.js")
+        if (
+          ts.isCallExpression(node) &&
+          node.expression.kind === ts.SyntaxKind.ImportKeyword &&
+          node.arguments[0] &&
+          ts.isStringLiteralLike(node.arguments[0])
+        ) {
+          imports.push({
+            module: node.arguments[0].text,
+            location: this.createSpan(filePath, sourceFile, node.getStart(sourceFile), node.getEnd()),
+            bindings: [],
+          });
         }
 
         if (ts.isCallExpression(node)) {
@@ -935,9 +953,13 @@ export class TypeScriptParser {
         }
       }
 
-      if (ts.isNewExpression(node)) {
+      // `new Foo()` and `<Foo />` both use Foo. Lowercase tags are plain HTML elements.
+      const isComponent =
+        (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
+        /^[A-Z]/.test(node.tagName.getText(sourceFile));
+      if (ts.isNewExpression(node) || isComponent) {
         const normalized = this.normalizeCallExpression(
-          node.expression,
+          ts.isNewExpression(node) ? node.expression : (node as ts.JsxOpeningLikeElement).tagName as ts.Expression,
           sourceFile,
         );
         if (normalized) {

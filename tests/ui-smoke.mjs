@@ -22,8 +22,8 @@ try {
     throw new Error(`Expected ${url} to respond OK, got ${response?.status()}`);
   }
 
-  await page.getByText("code-brain").first().waitFor({ timeout: 10000 });
-  await page.getByText("Legend & Filters").first().waitFor({ timeout: 10000 });
+  await page.getByRole("tab", { name: "Graph" }).waitFor({ timeout: 10000 });
+  await page.getByText(/^Health \d+\/100$/).waitFor({ timeout: 10000 });
 
   const renderedGraphCount = await page.locator("canvas, .codeflow-stage svg, .treemap-overlay svg").count();
   if (renderedGraphCount === 0) {

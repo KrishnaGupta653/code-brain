@@ -117,22 +117,22 @@ code-brain export [options]
 Complete graph export with all data.
 
 ```bash
-code-brain export --format json > graph.json
+code-brain export --format json -o graph.json
 ```
 
 #### YAML
 Same data in YAML format.
 
 ```bash
-code-brain export --format yaml > graph.yaml
+code-brain export --format yaml -o graph.yaml
 ```
 
 #### AI
-Compact AI-ready format with rules and confidence.
+Compact AI-ready format with confidence scores.
 
 ```bash
-code-brain export --format ai > context.json
-code-brain export --format ai --focus src/api > api-context.json
+code-brain export --format ai -o context.json
+code-brain export --format ai --focus src/api -o api-context.json
 ```
 
 ---
@@ -262,12 +262,6 @@ Represent relationships between nodes.
     }
   ],
   "focus": "src/api",
-  "rules": [
-    "Do not infer missing behavior from this export.",
-    "Use only explicitly listed nodes and edges.",
-    "Preserve unknown relationships as 'unresolved'.",
-    ...
-  ],
   "exportedAt": 1234567890,
   "exportFormat": "ai"
 }

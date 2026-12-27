@@ -49,7 +49,8 @@ export class CSharpParser {
       // Extract using directives
       const usingNodes = this.findNodesByType(root, 'using_directive');
       for (const usingNode of usingNodes) {
-        const nameNode = usingNode.childForFieldName('name');
+        // Last child is the namespace; the 'name' field only exists on aliases (`using X = A.B`)
+        const nameNode = usingNode.namedChildren.at(-1);
         if (nameNode) {
           imports.push({
             module: nameNode.text,

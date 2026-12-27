@@ -1,5 +1,26 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- **New UI**: one toolbar, separated folder groups, an Insights panel that loads by itself, search across every symbol, working light mode, and blast radius/paths in the main graph
+- **The graph server listens on 127.0.0.1 by default.** Set `HOST` to change it (production, Render and proxied deployments still listen on all interfaces)
+- `.env` files, private keys and lockfiles are never indexed
+- AI exports are written without indentation
+- An open UI refreshes after `index`, `update` or `watch`, even from another process
+
+### Fixed
+- `index` crashed when `networkx` or Python was missing, and on Haskell data types
+- Parallel parsing started one worker per file and was slower than parsing sequentially
+- Dead-code results listed unresolved calls and exported functions
+- `this.method()`, `Class.method()`, constructor calls, JSX usage and lazy `import()` now resolve correctly
+- CSS, HTML, JSON, YAML, TOML, Bash, Swift, Dart, Lua and similar files were dropped from the graph
+- C# `using` statements were ignored
+- `"include": ["src/**"]` matched nothing and `"exclude": []` excluded everything
+- Git churn was always empty; `analyze` always reported 0 unresolved calls
+- Source view returned 403 for projects opened through a symlink
+- Running several commands at once failed with "Cannot write to directory"
+
 ## [2.0.0] - 2026-05-06
 
 ### Major Enhancements

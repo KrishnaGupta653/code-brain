@@ -3,8 +3,13 @@ import crypto from 'crypto';
 import { ParsedFile, ParsedSymbol, ParsedImport, ParsedExport } from '../types/models.js';
 import { detectLanguage, ParserError } from '../utils/index.js';
 
+// Prose and unrecognised files: matching code patterns against these turns sentences
+// like "class of functions" into symbols, so they are indexed as files only.
+const NON_CODE_LANGUAGES = new Set(['markdown', 'text', 'unknown']);
+
 export class FallbackParser {
   static parseFile(filePath: string): ParsedFile {
+    const isCode = !NON_CODE_LANGUAGES.has(detectLanguage(filePath));
     try {
       const content = fs.readFileSync(filePath, 'utf-8');
       const symbols: ParsedSymbol[] = [];
@@ -13,7 +18,7 @@ export class FallbackParser {
       const entryPoints: string[] = [];
 
       // Attempt to find simple function-like definitions across languages
-      const funcPatterns = [
+      const funcPatterns = !isCode ? [] : [
         /function\s+([A-Za-z_$][\w$]*)\s*\(/g, // JS, TS, PHP
         /def\s+([A-Za-z_$][\w$]*)\s*\(/g, // Python, Ruby
         /fn\s+([A-Za-z_$][\w$]*)\s*\(/g, // Rust
@@ -43,11 +48,11 @@ export class FallbackParser {
         }
       }
 
-      const declarationPatterns: Array<{ re: RegExp; type: ParsedSymbol['type'] }> = [
+      const declarationPatterns: Array<{ re: RegExp; type: ParsedSymbol['type'] }> = (!isCode ? [] : [
         /\b(?:pub\s+)?(?:struct|class|interface|trait|enum|object)\s+([A-Za-z_$][\w$]*)/g,
         /\b(?:data|newtype|type)\s+([A-Z][\w']*)/g,
         /\bdefmodule\s+([A-Za-z_][\w.?!]*)/g,
-      ].map((re) => ({ re, type: 'class' as ParsedSymbol['type'] }));
+      ]).map((re) => ({ re, type: 'class' as ParsedSymbol['type'] }));
 
       const seenSymbols = new Set(symbols.map((symbol) => `${symbol.type}:${symbol.name}`));
       for (const { re, type } of declarationPatterns) {
@@ -76,7 +81,7 @@ export class FallbackParser {
       // Very simple import detection (languages vary widely)
       const importRe = /^\s*(?:#include|import|using|require|include|from|use|mod|package)\b.*$/gm;
       let im: RegExpExecArray | null;
-      while ((im = importRe.exec(content)) !== null) {
+      while (isCode && (im = importRe.exec(content)) !== null) {
         imports.push({ module: im[0].trim(), location: { file: filePath, startLine: content.slice(0, im.index).split('\n').length, endLine: content.slice(0, im.index + im[0].length).split('\n').length, startCol: 1, endCol: im[0].length + 1 }, bindings: [] });
       }
 

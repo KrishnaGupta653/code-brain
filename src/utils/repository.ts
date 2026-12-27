@@ -3,14 +3,18 @@ import path from 'path';
 import { isSupportedSourceFile } from './paths.js';
 
 function normalizePattern(value: string): string {
-  return value.replace(/\\/g, '/').replace(/^\.\//, '');
+  // "src/**", "src/*" and "src/" all mean the src directory
+  return value.replace(/\\/g, '/').replace(/^\.\//, '').replace(/(.)\/\*{0,2}$/, '$1');
 }
 
-function matchesPattern(relativePath: string, patterns: string[]): boolean {
-  if (patterns.length === 0) {
-    return true;
-  }
+// Never indexed, whatever the config says: the graph, the exports and the UI's source
+// viewer would all expose them.
+const SECRET_FILE = /^(\.env(?!\.(example|sample|template)$)(\..+)?|\.npmrc|\.netrc|id_(rsa|dsa|ecdsa|ed25519)|.+\.(pem|key|p12|pfx|keystore|jks))$/i;
 
+// Generated, huge, and not code anyone navigates.
+const LOCK_FILE = /^(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|poetry\.lock|uv\.lock|Cargo\.lock|composer\.lock|Gemfile\.lock|go\.sum)$/;
+
+function matchesPattern(relativePath: string, patterns: string[]): boolean {
   const normalizedPath = normalizePattern(relativePath);
   return patterns.some(pattern => {
     const normalizedPattern = normalizePattern(pattern);
@@ -58,7 +62,12 @@ export function scanSourceFiles(
         continue;
       }
 
-      if (isSupportedSourceFile(fullPath) && matchesPattern(relativePath, include)) {
+      if (SECRET_FILE.test(entry.name) || LOCK_FILE.test(entry.name)) {
+        continue;
+      }
+
+      const included = include.length === 0 || matchesPattern(relativePath, include);
+      if (isSupportedSourceFile(fullPath) && included) {
         files.push(fullPath);
       }
     }

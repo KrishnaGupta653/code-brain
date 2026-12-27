@@ -56,7 +56,8 @@ export class SQLiteStorage {
     }
 
     // Test write capability with a temporary file
-    const testFile = path.join(dir, '.write-test');
+    // Per-process name: the UI server and CLI commands often open the database together.
+    const testFile = path.join(dir, `.write-test-${process.pid}`);
     try {
       fs.writeFileSync(testFile, 'test');
       fs.unlinkSync(testFile);

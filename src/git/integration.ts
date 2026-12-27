@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import { simpleGit, SimpleGit, LogResult } from 'simple-git';
 import { logger } from '../utils/index.js';
 
@@ -51,6 +53,16 @@ export class GitIntegration {
       const logRaw = await this.git.raw(['log', ...options, '--name-only', '--pretty=format:%H|%an|%ad']);
       const fileChanges = new Map<string, { count: number; authors: Set<string>; lastDate: Date }>();
 
+      // Git prints paths relative to the repository root, so translate them back to the
+      // paths the caller passed in (usually absolute).
+      const gitRoot = (await this.git.revparse(['--show-toplevel'])).trim();
+      const realProjectRoot = fs.realpathSync(this.projectRoot);
+      const requested = new Map(filePaths.map((file) => [
+        path.relative(gitRoot, path.resolve(realProjectRoot, path.relative(this.projectRoot, path.resolve(this.projectRoot, file))))
+          .replace(/\\/g, '/'),
+        file,
+      ]));
+
       // Parse the output: each commit starts with hash|author|date followed by changed files
       const commits = logRaw.split('\n\n');
       for (const commitBlock of commits) {
@@ -64,11 +76,12 @@ export class GitIntegration {
         
         // Skip the first line, the rest are file paths
         for (let i = 1; i < lines.length; i++) {
-          const file = lines[i].trim();
-          if (!file) continue;
+          const gitPath = lines[i].trim();
+          if (!gitPath) continue;
           
           // Only track files we care about (if filePaths is provided and not empty)
-          if (filePaths && filePaths.length > 0 && !filePaths.includes(file)) continue;
+          if (requested.size > 0 && !requested.has(gitPath)) continue;
+          const file = requested.get(gitPath) ?? gitPath;
 
           const existing = fileChanges.get(file) || {
             count: 0,

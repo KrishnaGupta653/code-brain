@@ -94,7 +94,7 @@ describe('Graph server API', () => {
   it('should report file line counts, search symbols, and trace impact by node ID', async () => {
     const graph = await (await fetch(`${baseUrl}/api/graph?level=1`)).json();
     const mainFile = graph.nodes.find((node: { name: string }) => node.name === 'src/main.ts');
-    expect(mainFile.metadata.lineCount).toBe(9);
+    expect(mainFile.metadata.lineCount).toBe(8);
     expect(graph.nodes.some((node: { fullName?: string }) => node.fullName?.startsWith('unresolved:'))).toBe(false);
 
     const results = await (await fetch(`${baseUrl}/api/search?q=helper`)).json();
