@@ -132,6 +132,7 @@ function measureAccuracy(root) {
     const source = program.getSourceFile(file);
     const visit = (node) => {
       const callee = ts.isCallExpression(node) || ts.isNewExpression(node) ? node.expression
+        : ts.isTaggedTemplateExpression(node) ? node.tag
         : ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node) ? node.tagName : undefined;
       if (callee) {
         let symbol = checker.getSymbolAtLocation(ts.isPropertyAccessExpression(callee) ? callee.name : callee);

@@ -49,10 +49,10 @@ Compared with the calls the TypeScript compiler resolves in the same files. Zod 
 | Project | Calls the compiler resolves | Found by code-brain | Correct | Found of all |
 |---|---|---|---|---|
 | zod | 1,046 | 1,090 | 88% | 92% |
-| ajv | 881 | 810 | 99% | 91% |
+| ajv | 997 | 810 | 99% | 80% |
 | code-brain | 1,602 | 1,566 | 99% | 97% |
 
-"Correct" is the share of code-brain's links the compiler agrees with; "found of all" is the share of the compiler's links that code-brain has. The usual misses are methods called on a value whose type only a compiler can work out. There is no equivalent reference for the other languages. In a hand-checked sample of 52 Python and Go calls, 51 looked right.
+"Correct" is the share of code-brain's links the compiler agrees with; "found of all" is the share of the compiler's links that code-brain has. The usual misses are methods called on a value whose type only a compiler can work out, and functions called as template tags (`` tag`text` ``), which is why Ajv scores lower. The reference only includes functions code-brain has indexed, so real coverage is slightly lower than shown. There is no equivalent reference for the other languages. In a hand-checked sample of 52 Python and Go calls, 51 looked right.
 
 ## Speed and size
 

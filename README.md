@@ -148,7 +148,7 @@ Median tokens to answer "who calls this function?", over 100 functions per proje
 | Python standard library (part) | 170 | 109 | 18,900 |
 | Go `net/http` and others | 207 | 189 | 33,560 |
 
-The answers are about as short as search results, but name the calling function and leave out false matches. Against the TypeScript compiler, 88% (Zod) and 99% (Ajv) of the calls found are correct, and 91 to 92% of all calls are found.
+The answers are about as short as search results, but name the calling function and leave out false matches. Against the TypeScript compiler, 88% (Zod) and 99% (Ajv) of the calls found are correct, and 80 to 92% of all calls are found.
 
 [docs/BENCHMARKS.md](docs/BENCHMARKS.md) has the full results, the method, its limits and how to run it on your own code.
 
@@ -177,10 +177,10 @@ Checked against each project's own documentation on 28 December 2026. "Not liste
 | **Languages** | 11 fully linked, 4 less tested | 30+ | About 40 | Over 40 | 9 precise indexers, search for the rest | Not listed |
 | **How links are found** | Tree-sitter parsing | Tree-sitter parsing | Tree-sitter parsing | Language servers | Compiler-grade indexes | Editor's language tools, semantic search |
 | **MCP server** | Yes | Yes | Yes | Yes | Yes | Uses other MCP servers |
-| **Graph in the browser** | Yes, 9 views | Not listed | Yes | Not listed | Not listed | Not listed |
+| **Graph in the browser** | Yes, 9 views | Announced for a later release | Yes | Not listed | Not listed | Not listed |
 | **Callers and references** | Yes | Yes | Yes | Yes | Yes | Yes |
 | **What a change affects** | Yes | Yes | Yes | Not listed | Not listed | Not listed |
-| **Circular dependencies** | Yes | Yes | In release notes | Not listed | Not listed | Not listed |
+| **Circular dependencies** | Yes | Yes | Yes | Not listed | Not listed | Not listed |
 | **Unused code** | Yes | Not listed | Not listed | With a paid JetBrains plugin | Not listed | Not listed |
 | **Git churn hotspots** | Yes | Not listed | Not listed | Not listed | Commit and diff search | Not listed |
 | **Updates as you edit** | Yes, with `watch` | Yes, automatic | Yes, with `watch` | Not listed | Not listed | Not listed |
@@ -189,7 +189,7 @@ Checked against each project's own documentation on 28 December 2026. "Not liste
 
 **Choose code-brain if** you want to see and explore a project yourself as well as give it to an AI: the browser views, unused code, complexity, churn and architecture checks are in one local tool, and its call accuracy is [measured against a compiler](docs/BENCHMARKS.md).
 
-We have not run these tools side by side, so this table says nothing about which is faster or more accurate.
+This table lists features only. It says nothing about which tool is faster or more accurate.
 
 ## Architecture
 
