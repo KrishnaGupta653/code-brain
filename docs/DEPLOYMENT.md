@@ -95,9 +95,10 @@ FROM node:22-alpine
 WORKDIR /app
 
 COPY package*.json ./
-RUN npm ci --only=production
+RUN npm ci --omit=dev
 
 COPY dist ./dist
+COPY ui/dist ./ui/dist
 COPY python ./python
 
 ENV NODE_ENV=production
@@ -106,13 +107,13 @@ ENV PYTHONUNBUFFERED=1
 # Install Python runtime
 RUN apk add --no-cache python3
 
-ENTRYPOINT ["node", "dist/src/cli/index.js"]
+ENTRYPOINT ["node", "dist/index.js"]
 ```
 
 Build and run:
 ```bash
-docker build -t code-brain:1.0.0 .
-docker run -v /path/to/repo:/workspace code-brain:1.0.0 index -p /workspace
+docker build -t code-brain .
+docker run -v /path/to/repo:/workspace code-brain index -p /workspace
 ```
 
 The graph server listens on `127.0.0.1` only, unless `NODE_ENV=production`, `RENDER` or

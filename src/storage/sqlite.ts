@@ -484,12 +484,7 @@ export class SQLiteStorage {
 
     const projectId = this.getProjectId(projectRoot);
     const now = Date.now();
-    const nodes = this.compareRows(
-      this.db.prepare(`SELECT id, ${NODE_COLUMNS.join(", ")} FROM nodes WHERE project_id = ?`).iterate(projectId),
-      graph.getNodes().map((node) => node.id),
-      (id) => nodeValues(graph.getNode(id)!),
-      NODE_COLUMNS,
-    );
+    const nodes = this.compareNodes(projectId, graph);
     const edges = this.compareRows(
       this.db.prepare(`SELECT id, ${EDGE_COLUMNS.join(", ")} FROM edges WHERE project_id = ?`).iterate(projectId),
       graph.getEdges().map((edge) => edge.id),
@@ -541,6 +536,25 @@ export class SQLiteStorage {
     logger.debug(
       `Saved graph: nodes +${nodes.added.length} ~${nodes.changed.length} -${nodes.removed.length}, ` +
       `edges +${edges.added.length} ~${edges.changed.length} -${edges.removed.length}`,
+    );
+  }
+
+  /** What `graph` holds that the stored one doesn't, and the other way round, by the content of each node. */
+  diffGraph(projectRoot: string, graph: GraphModel): { added: string[]; changed: string[]; removed: string[] } {
+    const { added, changed, removed } = this.compareNodes(this.getProjectId(projectRoot), graph);
+    return {
+      added: added.map(([id]) => id),
+      changed: changed.filter(([, , columns]) => columns.has("content_hash")).map(([id]) => id),
+      removed,
+    };
+  }
+
+  private compareNodes(projectId: string, graph: GraphModel) {
+    return this.compareRows(
+      this.db.prepare(`SELECT id, ${NODE_COLUMNS.join(", ")} FROM nodes WHERE project_id = ?`).iterate(projectId),
+      graph.getNodes().map((node) => node.id),
+      (id) => nodeValues(graph.getNode(id)!),
+      NODE_COLUMNS,
     );
   }
 

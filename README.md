@@ -69,7 +69,7 @@ claude mcp add code-brain -- code-brain mcp
 
 Run it inside a project you have already indexed. The assistant can then ask who calls a function, what a change would affect, or for the code relevant to a task, and gets back names with exact files and lines. This is much cheaper than pasting an export, because it only fetches what each question needs.
 
-`code-brain chat "how does login work?"` answers from the terminal; it needs `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or a local Ollama.
+`code-brain chat "how does login work?"` answers from the terminal; it needs `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or a local Ollama. The matching source code is sent to the provider you pick; with Ollama it stays on your computer.
 
 ### Good to know
 

@@ -4,7 +4,7 @@ import { initCommand } from "./commands/init.js";
 import { graphCommand } from "./commands/graph.js";
 import { exportCommand } from "./commands/export.js";
 import { registerCleanCommand } from "./commands/clean.js";
-import { logger } from "../utils/index.js";
+import { logger, VERSION } from "../utils/index.js";
 
 // Node locations and editor links need absolute paths, so `--path .` must not stay relative.
 const resolvePath = (value: string): string => path.resolve(value);
@@ -15,7 +15,7 @@ export function setupCLI(): Command {
   program
     .name("code-brain")
     .description("Deterministic codebase intelligence system")
-    .version("1.0.0");
+    .version(VERSION);
 
   program
     .command("init")
@@ -201,10 +201,10 @@ export function setupCLI(): Command {
 
   program
     .command("diff")
-    .description("Export only changes since last index")
+    .description("Export only what changed in your files since the last index")
     .option("-p, --path <path>", "Project root path", resolvePath, process.cwd())
     .option("--format <format>", "Export format: json, yaml, ai", "ai")
-    .option("--since <timestamp>", "Compare against specific timestamp (milliseconds)")
+    .option("--since <timestamp>", "Changes recorded by index/update since this time instead (milliseconds)")
     .option("--output <file>", "Output file (default: stdout)")
     .action(async (options) => {
       try {
@@ -357,7 +357,7 @@ export function setupCLI(): Command {
     .option("-p, --path <path>", "Project root path", resolvePath, process.cwd())
     .option("--json", "Output structured JSON instead of streaming text")
     .option("--provider <provider>", "AI provider: anthropic, openai, ollama (default: anthropic)")
-    .option("--model <model>", "AI model to use (default: claude-sonnet-5-6 for anthropic, gpt-4-turbo-preview for openai, llama3 for ollama)")
+    .option("--model <model>", "AI model to use (default: claude-sonnet-5-6 for anthropic, gpt-6.2-sol for openai, llama3 for ollama)")
     .action(async (question, options) => {
       try {
         const { chatCommand } = await import("./commands/chat.js");

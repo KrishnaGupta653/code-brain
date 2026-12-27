@@ -15,7 +15,7 @@ import { InvariantDetector, Violation } from '../graph/invariants.js';
 import { describeCalls, describeImpact, describeRelations, listSymbols } from './format.js';
 import { ContextAssembler } from '../retrieval/context-assembler.js';
 import { GraphNode, QueryResult } from '../types/models.js';
-import { getDbPath, logger, normalizeProjectRoot } from '../utils/index.js';
+import { getDbPath, logger, normalizeProjectRoot, VERSION } from '../utils/index.js';
 
 // Zod schemas for tool inputs
 const GetGraphExportSchema = z.object({
@@ -90,7 +90,7 @@ export class CodeBrainMCPServer {
     this.server = new Server(
       {
         name: 'code-brain',
-        version: '1.0.0',
+        version: VERSION,
       },
       {
         capabilities: {

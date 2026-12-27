@@ -441,16 +441,16 @@ code-brain diff [options]
 Options:
   -p, --path <path>        Project root path
   --format <format>        Export format: json, yaml, ai (default: ai)
-  --since <timestamp>      Compare against specific timestamp (milliseconds)
+  --since <timestamp>      Changes recorded by index/update since this time (milliseconds)
   --output <file>          Output file (default: stdout)
 ```
 
 **Examples:**
 ```bash
-# Export changes since last index
+# Export what changed in your files since the last index
 code-brain diff > changes.json
 
-# Export changes since specific time
+# Export what earlier updates recorded as changed since a time
 code-brain diff --since 1640000000000 > changes.json
 
 # Save to file
@@ -1256,5 +1256,5 @@ MIT
 ---
 
 **Last Updated:** May 2, 2026  
-**Version:** 1.0.0  
+**Version:** 2.0.0  
 **Status:** Production Ready ✅

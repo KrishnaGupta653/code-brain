@@ -252,7 +252,7 @@ Future enhancements without breaking changes:
 
 ## Version Management
 
-**Current:** 1.0.0
+**Current:** 2.0.0 (set in `package.json`)
 
 **API Stability:**
 - Node/Edge types: Stable

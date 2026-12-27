@@ -255,7 +255,7 @@ code-brain export --format json -o /path/to/output/export.json
 
 ### `code-brain diff`
 
-Export only changes since last index.
+Export only what changed in your files since the last index: new and edited code with its connections, and the names of removed code. It does not update the index, so run it before `update`.
 
 **Usage:**
 ```bash
@@ -265,7 +265,7 @@ code-brain diff [options]
 **Options:**
 - `-p, --path <path>` - Project root path
 - `--format <format>` - Export format: `json`, `yaml`, `ai` (default: ai)
-- `--since <timestamp>` - Compare against specific timestamp (milliseconds)
+- `--since <timestamp>` - Show what `index` and `update` runs recorded as changed since this time instead (milliseconds; removed code is not recorded)
 - `--output <file>` - Output file (default: stdout)
 
 **Examples:**
@@ -312,13 +312,15 @@ code-brain chat <question> [options]
 
 **Options:**
 - `-p, --path <path>` - Project root path
-- `--json` - Output structured JSON instead of streaming text
+- `--json` - Print the answer as JSON (`question`, `provider`, `model`, `answer`, `files`) instead of streaming text
 - `--provider <provider>` - AI provider: `anthropic`, `openai`, `ollama` (default: anthropic)
 - `--model <model>` - AI model to use (default varies by provider)
 
+**What is sent:** the source code that best matches your question, up to about 15,000 tokens (3,000 for Ollama), goes to the provider you chose. `.env` files and private keys are never indexed, so they are never sent. With `--provider ollama` nothing leaves your computer unless `OLLAMA_BASE_URL` points elsewhere.
+
 **Default Models:**
 - Anthropic: `claude-sonnet-5-6`
-- OpenAI: `gpt-4-turbo-preview`
+- OpenAI: `gpt-6.2-sol`
 - Ollama: `llama3`
 
 **Examples:**

@@ -22,6 +22,50 @@ export interface IndexCommandOptions {
   parseCache?: Map<string, ParsedFile>;
 }
 
+/** Reads the project into a graph in memory. Nothing is written. */
+export async function buildGraph(projectRoot: string, options: IndexCommandOptions = {}) {
+  const configManager = new ConfigManager(projectRoot);
+  const config = configManager.getConfig();
+
+  // load parser plugins declared in project or in ./parsers
+  try {
+    // lazy import to avoid startup cost when not needed
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { loadParsersForProject } = await import('../../parser/loader.js');
+    await loadParsersForProject(projectRoot);
+  } catch (err) {
+    logger.warn('Failed to load parser plugins', (err as Error)?.message || err);
+  }
+
+  const include = config.include || ['**'];
+  const exclude = config.exclude || ['node_modules', 'dist'];
+  const allFiles = scanSourceFiles(projectRoot, include, exclude);
+  const filesToIndex = options.filesToIndex && options.filesToIndex.length > 0
+    ? options.filesToIndex
+    : allFiles;
+
+  const builder = new GraphBuilder(options.parseCache);
+  const graph = await builder.buildFromRepository(projectRoot, include, exclude, filesToIndex);
+
+  // Optionally enrich with git metadata
+  if (options.gitBlame) {
+    logger.info('Enriching with git metadata...');
+    await builder.enrichWithGitMetadata();
+  }
+
+  // Optionally add documentation
+  if (options.includeDocs !== false) {
+    await builder.addDocumentation();
+  }
+
+  // Optionally add API schemas
+  if (options.includeAPI !== false) {
+    await builder.addAPISchemas();
+  }
+
+  return { config, allFiles, filesToIndex, builder, graph };
+}
+
 export async function indexCommand(
   projectRoot: string,
   options: IndexCommandOptions = {}
@@ -31,44 +75,7 @@ export async function indexCommand(
   let storage: SQLiteStorage | null = null;
 
   try {
-    const configManager = new ConfigManager(projectRoot);
-    const config = configManager.getConfig();
-
-    // load parser plugins declared in project or in ./parsers
-    try {
-      // lazy import to avoid startup cost when not needed
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
-      const { loadParsersForProject } = await import('../../parser/loader.js');
-      await loadParsersForProject(projectRoot);
-    } catch (err) {
-      logger.warn('Failed to load parser plugins', (err as Error)?.message || err);
-    }
-
-    const include = config.include || ['**'];
-    const exclude = config.exclude || ['node_modules', 'dist'];
-    const allFiles = scanSourceFiles(projectRoot, include, exclude);
-    const filesToIndex = options.filesToIndex && options.filesToIndex.length > 0
-      ? options.filesToIndex
-      : allFiles;
-
-    const builder = new GraphBuilder(options.parseCache);
-    const partialGraph = await builder.buildFromRepository(projectRoot, include, exclude, filesToIndex);
-
-    // Optionally enrich with git metadata
-    if (options.gitBlame) {
-      logger.info('Enriching with git metadata...');
-      await builder.enrichWithGitMetadata();
-    }
-
-    // Optionally add documentation
-    if (options.includeDocs !== false) {
-      await builder.addDocumentation();
-    }
-
-    // Optionally add API schemas
-    if (options.includeAPI !== false) {
-      await builder.addAPISchemas();
-    }
+    const { config, allFiles, filesToIndex, builder, graph: partialGraph } = await buildGraph(projectRoot, options);
 
     const dbPath = getDbPath(projectRoot);
     storage = new SQLiteStorage(dbPath);

@@ -37,7 +37,7 @@ export interface AssembledContext {
 
 type TaskType = 'bug_fix' | 'feature_add' | 'refactor' | 'understand' | 'test';
 
-const SYMBOL_TYPES = new Set(['function', 'method', 'class', 'interface', 'type', 'enum', 'variable', 'constant', 'route', 'test']);
+export const SYMBOL_TYPES = new Set(['function', 'method', 'class', 'interface', 'type', 'enum', 'variable', 'constant', 'route', 'test']);
 
 const STOP_WORDS = new Set((
   'the a an and or but if in on at to for of with by from as is was are were be been being have has had do does did done will would should ' +

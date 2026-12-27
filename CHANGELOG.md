@@ -13,7 +13,11 @@
 - Symbol IDs no longer depend on line numbers
 - Binary files and files over 2 MB are skipped
 - Commands start in about 0.2 seconds instead of 0.5, because language grammars load only when files are parsed
-- Removed seven packages that nothing used, about 90 MB
+- Removed eight packages that nothing used, about 96 MB
+- Packages needed only to build the UI are no longer installed with the tool
+- `chat` sends the matching source code to the AI provider, not only names and locations. `--json` prints JSON; it was ignored before
+- `diff` compares your files with the last index and names removed code. It used to show whatever changed in the 24 hours before that index
+- `code-brain --version` and the MCP server report the version in `package.json`, now 2.0.0
 - MCP answers are plain text grouped by file instead of JSON, about a third of the size, and name every symbol with its file and lines; `project_path` defaults to the current folder
 - `callers` and `callees` return direct calls only, for every definition with that name. Use `impact` for indirect ones
 - AI exports contain the most-used code instead of an alphabetical slice, use short IDs, and stay within `--max-tokens`
@@ -42,6 +46,7 @@
 - Dead-code results listed unresolved calls and exported functions
 - `summarize` always crashed on start. It also sent every request three times, and asked about packages outside the project
 - `chat` and `summarize` used Claude models that have been retired. The default is now `claude-sonnet-5-6`
+- `chat --provider openai` used `gpt-4-turbo-preview`, which has been shut down. The default is now `gpt-6.2-sol`
 - `chat` could drop words from the streamed answer
 - `chat` found no code for most questions unless embeddings were set up, because every word had to match
 - `query --type path` never found a path

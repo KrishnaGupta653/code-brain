@@ -2,10 +2,12 @@
  * Chat Command
  * 
  * Natural language chat interface for querying the codebase
- * Uses hybrid search + Claude API for grounded, graph-based answers
+ * Sends the code a question is about to an AI model, with how it is connected
  */
 
-import { ContextAssembler } from '../../retrieval/context-assembler.js';
+import fs from 'fs';
+import path from 'path';
+import { ContextAssembler, SYMBOL_TYPES } from '../../retrieval/context-assembler.js';
 import { GraphModel } from '../../graph/model.js';
 import { ConfigManager } from '../../config/index.js';
 import { SQLiteStorage } from '../../storage/index.js';
@@ -13,13 +15,12 @@ import { HybridSearchEngine } from '../../retrieval/hybrid-search.js';
 import { QueryEngine } from '../../retrieval/query.js';
 import { createEmbeddingProvider, resolveApiKey } from '../../embeddings/index.js';
 import { EmbeddingConfig } from '../../embeddings/provider.js';
-import { logger, getDbPath } from '../../utils/index.js';
-import { loadEnv, getApiKey, getChatProvider, getChatModel } from '../../utils/env.js';
+import { logger, getDbPath, hashFile } from '../../utils/index.js';
+import { loadEnv, getChatProvider, getChatModel } from '../../utils/env.js';
 import { GraphNode, GraphEdge } from '../../types/models.js';
 
 export interface ChatCommandOptions {
   json?: boolean;
-  maxContextTokens?: number;
   provider?: 'anthropic' | 'openai' | 'ollama';
   model?: string;
 }
@@ -71,22 +72,28 @@ export async function chatCommand(
       return;
     }
 
-    const context = formatGraphContext(contextNodes, contextEdges);
-
-    // 4. Call AI API based on provider
+    // 4. Send that code to the model
     const provider = options.provider || getChatProvider();
     const model = options.model || getChatModel(provider);
+    // About 15,000 tokens; local models usually have far less room.
+    const { text, files } = codeContext(contextNodes, contextEdges, graph, projectRoot, provider === 'ollama' ? 12_000 : 60_000);
 
-    logger.info(`Using ${provider} (${model})...\n`);
+    const indexed = storage.getFileHashes(projectRoot);
+    if (files.some((file) => indexed.get(file) !== hashFile(file))) {
+      logger.warn('Some of this code changed since the last index. Run "code-brain update" for exact answers.');
+    }
+    logger.info(`Sending code from ${files.length} file(s) to ${provider} (${model})...\n`);
 
-    if (provider === 'anthropic') {
-      await callAnthropicAPI(context, question, model);
-    } else if (provider === 'openai') {
-      await callOpenAIAPI(context, question, model);
-    } else if (provider === 'ollama') {
-      await callOllamaAPI(context, question, model);
+    let answer = '';
+    for await (const piece of ask(provider, model, `${text}\n\nQUESTION: ${question}`)) {
+      answer += piece;
+      if (!options.json) process.stdout.write(piece);
+    }
+    if (!answer) throw new Error(`${model} returned no answer`);
+    if (options.json) {
+      console.log(JSON.stringify({ question, provider, model, answer, files: files.map((file) => path.relative(projectRoot, file)) }, null, 2));
     } else {
-      throw new Error(`Unknown provider: ${provider}`);
+      process.stdout.write('\n\n');
     }
 
     storage.close();
@@ -137,148 +144,105 @@ export async function* streamedJson(body: AsyncIterable<Uint8Array>): AsyncGener
   if (last.startsWith('{')) yield JSON.parse(last);
 }
 
-async function callAnthropicAPI(context: string, question: string, model: string): Promise<void> {
-  const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY;
-  if (!ANTHROPIC_API_KEY) {
-    throw new Error(
-      'ANTHROPIC_API_KEY not set. Export it to use Anthropic chat.'
-    );
-  }
+const SYSTEM_PROMPT = `You are a codebase expert. You are given source code from a project, with line numbers, and how its parts are connected. Answer the user's question using ONLY that. If something is not there, say so — do not invent code behavior. Be specific: reference exact file paths, function names, and line numbers.`;
 
-  const systemPrompt = `You are a codebase expert. You are given a subgraph of a code knowledge graph. Answer the user's question using ONLY the information in the subgraph. If something is not in the subgraph, say so — do not invent code behavior. Be specific: reference exact file paths, function names, and line numbers when available.`;
-
-  const userMessage = `SUBGRAPH CONTEXT:\n${context}\n\nQUESTION: ${question}`;
-
-  const response = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-api-key': ANTHROPIC_API_KEY,
+/** Asks the model and yields its answer piece by piece. */
+async function* ask(provider: string, model: string, message: string): AsyncGenerator<string> {
+  let response: Response;
+  if (provider === 'anthropic') {
+    response = await post('https://api.anthropic.com/v1/messages', {
+      'x-api-key': requireKey('ANTHROPIC_API_KEY'),
       'anthropic-version': '2023-06-01',
-    },
-    body: JSON.stringify({
+    }, {
       model,
       max_tokens: 16000,
       stream: true,
-      system: systemPrompt,
-      messages: [{ role: 'user', content: userMessage }],
-    }),
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(`Anthropic API error: ${response.status} ${errorText}`);
-  }
-
-  // Stream the response
-  if (!response.body) throw new Error('No response body');
-  for await (const data of streamedJson(response.body)) {
-    if (data.type === 'content_block_delta' && data.delta?.text) {
-      process.stdout.write(data.delta.text);
-    }
-  }
-  process.stdout.write('\n\n');
-}
-
-async function callOpenAIAPI(context: string, question: string, model: string): Promise<void> {
-  const OPENAI_API_KEY = process.env.OPENAI_API_KEY;
-  if (!OPENAI_API_KEY) {
-    throw new Error(
-      'OPENAI_API_KEY not set. Export it to use OpenAI chat.'
-    );
-  }
-
-  const systemPrompt = `You are a codebase expert. You are given a subgraph of a code knowledge graph. Answer the user's question using ONLY the information in the subgraph. If something is not in the subgraph, say so — do not invent code behavior. Be specific: reference exact file paths, function names, and line numbers when available.`;
-
-  const userMessage = `SUBGRAPH CONTEXT:\n${context}\n\nQUESTION: ${question}`;
-
-  const response = await fetch('https://api.openai.com/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${OPENAI_API_KEY}`,
-    },
-    body: JSON.stringify({
+      system: SYSTEM_PROMPT,
+      messages: [{ role: 'user', content: message }],
+    });
+  } else if (provider === 'openai') {
+    response = await post('https://api.openai.com/v1/chat/completions', {
+      'Authorization': `Bearer ${requireKey('OPENAI_API_KEY')}`,
+    }, {
       model,
-      max_tokens: 1500,
+      max_completion_tokens: 16000,
       stream: true,
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: userMessage }
-      ],
-    }),
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(`OpenAI API error: ${response.status} ${errorText}`);
-  }
-
-  // Stream the response
-  if (!response.body) throw new Error('No response body');
-  for await (const data of streamedJson(response.body)) {
-    if (data.choices?.[0]?.delta?.content) {
-      process.stdout.write(data.choices[0].delta.content);
-    }
-  }
-  process.stdout.write('\n\n');
-}
-
-async function callOllamaAPI(context: string, question: string, model: string): Promise<void> {
-  const baseUrl = process.env.OLLAMA_BASE_URL || 'http://localhost:11434';
-
-  const systemPrompt = `You are a codebase expert. You are given a subgraph of a code knowledge graph. Answer the user's question using ONLY the information in the subgraph. If something is not in the subgraph, say so — do not invent code behavior. Be specific: reference exact file paths, function names, and line numbers when available.`;
-
-  const userMessage = `SUBGRAPH CONTEXT:\n${context}\n\nQUESTION: ${question}`;
-
-  const response = await fetch(`${baseUrl}/api/chat`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
+      messages: [{ role: 'developer', content: SYSTEM_PROMPT }, { role: 'user', content: message }],
+    });
+  } else if (provider === 'ollama') {
+    response = await post(`${process.env.OLLAMA_BASE_URL || 'http://localhost:11434'}/api/chat`, {}, {
       model,
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: userMessage }
-      ],
       stream: true,
-    }),
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(`Ollama API error: ${response.status} ${errorText}`);
+      options: { num_ctx: 8192 }, // Ollama's default is smaller and silently cuts the start of the message
+      messages: [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: message }],
+    });
+  } else {
+    throw new Error(`Unknown provider: ${provider}`);
   }
 
-  // Stream the response
-  if (!response.body) throw new Error('No response body');
-  for await (const data of streamedJson(response.body)) {
-    if (data.message?.content) {
-      process.stdout.write(data.message.content);
-    }
+  for await (const data of streamedJson(response.body!)) {
+    if (data.error) throw new Error(`${provider} error: ${data.error.message ?? data.error}`);
+    const text = data.delta?.text ?? data.choices?.[0]?.delta?.content ?? data.message?.content;
+    if (typeof text === 'string') yield text;
   }
-  process.stdout.write('\n\n');
 }
 
-function formatGraphContext(nodes: GraphNode[], edges: GraphEdge[]): string {
-  const nodeLines = nodes
-    .map((n) => {
-      let line = `[${n.type}] ${n.fullName || n.name}`;
-      if (n.location) {
-        line += ` (${n.location.file}:${n.location.startLine})`;
-      }
-      if (n.summary) {
-        line += ` — ${n.summary}`;
-      }
-      return line;
-    })
-    .join('\n');
+function requireKey(name: string): string {
+  const key = process.env[name];
+  if (!key) throw new Error(`${name} not set. Export it or add it to .env.`);
+  return key;
+}
 
-  const edgeLines = edges
-    .slice(0, 60)
-    .map((e) => `${e.from} --[${e.type}]--> ${e.to}`)
-    .join('\n');
+async function post(url: string, headers: Record<string, string>, body: unknown): Promise<Response> {
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) throw new Error(`${new URL(url).host} answered ${response.status}: ${await response.text()}`);
+  return response;
+}
 
-  return `NODES:\n${nodeLines}\n\nEDGES:\n${edgeLines}`;
+const MAX_SYMBOL_LINES = 120;
+
+/** The code of each symbol, most relevant first, until `maxChars` is used up; then how they connect. */
+export function codeContext(nodes: GraphNode[], edges: GraphEdge[], graph: GraphModel, projectRoot: string, maxChars: number): { text: string; files: string[] } {
+  const sources = new Map<string, string[]>();
+  const sent = new Map<string, Array<[number, number]>>();
+  const parts: string[] = [];
+  let used = 0;
+
+  for (const node of nodes) {
+    if (!SYMBOL_TYPES.has(node.type) || !node.location?.file) continue;
+    const { file, startLine } = node.location;
+    const endLine = Math.min(node.location.endLine, startLine + MAX_SYMBOL_LINES - 1);
+    // A method is already there when its class was sent.
+    if (sent.get(file)?.some(([from, to]) => from <= startLine && endLine <= to)) continue;
+
+    let lines = sources.get(file);
+    if (!lines) {
+      try {
+        lines = fs.readFileSync(file, 'utf8').split(/\r?\n/);
+      } catch {
+        lines = []; // deleted since the project was indexed
+      }
+      sources.set(file, lines);
+    }
+    const code = lines.slice(startLine - 1, endLine).map((line, index) => `${startLine + index}: ${line}`);
+    if (code.length === 0) continue;
+    if (endLine < node.location.endLine) code.push(`... cut, continues to line ${node.location.endLine}`);
+
+    const part = `--- ${path.relative(projectRoot, file)} (${node.type} ${node.name})\n${code.join('\n')}`;
+    if (used + part.length > maxChars) continue; // a smaller one may still fit
+    used += part.length;
+    parts.push(part);
+    sent.set(file, [...(sent.get(file) ?? []), [startLine, endLine]]);
+  }
+
+  const name = (id: string) => graph.getNode(id)?.name ?? id;
+  const links = edges.slice(0, 60).map((edge) => `${name(edge.from)} ${edge.type} ${name(edge.to)}`);
+  return {
+    text: `CODE:\n${parts.join('\n\n')}\n\nCONNECTIONS:\n${links.join('\n')}`,
+    files: [...sent.keys()],
+  };
 }

@@ -24,6 +24,7 @@ export {
   getHomeDir
 } from './paths.js';
 export { detectLanguage } from './languages.js';
+export { VERSION } from './version.js';
 export { hashFile, stableHash, stableId } from './hash.js';
 export { scanSourceFiles } from './repository.js';
 export {
