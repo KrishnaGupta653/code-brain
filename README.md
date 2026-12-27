@@ -165,6 +165,32 @@ The answers are about as short as search results, but name the calling function 
 - ✅ **Incremental updates** (hash-based, fast)
 - ✅ **Git integration** (blame, hotspots, churn)
 
+## How it compares
+
+Checked against each project's own documentation on 28 December 2026. "Not listed" means its documentation pages we read don't mention the feature, not that it is impossible. These tools change quickly, so check before you decide.
+
+| | code-brain | [CodeGraph](https://github.com/colbymchenry/codegraph) | [Graphify](https://github.com/Graphify-Labs/graphify) | [Serena](https://github.com/oraios/serena) | [Sourcegraph](https://sourcegraph.com/docs) | [GitHub Copilot](https://docs.github.com/en/copilot) |
+|---|---|---|---|---|---|---|
+| **What it is** | Code map with a UI | Code graph for AI agents | Knowledge graph of code, docs and media | Language-server tools for AI agents | Code search platform for companies | AI coding assistant |
+| **License** | MIT | MIT | Apache-2.0 | GPL-3.0-or-later | Paid, from $16K a year | Free and paid plans; editor extension is MIT |
+| **Code stays on your machine** | Yes | Yes | Yes for code; docs and images use an AI model | Runs as a local server | On your servers if self-hosted | No, uses GitHub's service |
+| **Languages** | 11 fully linked, 4 less tested | 30+ | About 40 | Over 40 | 9 precise indexers, search for the rest | Not listed |
+| **How links are found** | Tree-sitter parsing | Tree-sitter parsing | Tree-sitter parsing | Language servers | Compiler-grade indexes | Editor's language tools, semantic search |
+| **MCP server** | Yes | Yes | Yes | Yes | Yes | Uses other MCP servers |
+| **Graph in the browser** | Yes, 9 views | Not listed | Yes | Not listed | Not listed | Not listed |
+| **Callers and references** | Yes | Yes | Yes | Yes | Yes | Yes |
+| **What a change affects** | Yes | Yes | Yes | Not listed | Not listed | Not listed |
+| **Circular dependencies** | Yes | Yes | In release notes | Not listed | Not listed | Not listed |
+| **Unused code** | Yes | Not listed | Not listed | With a paid JetBrains plugin | Not listed | Not listed |
+| **Git churn hotspots** | Yes | Not listed | Not listed | Not listed | Commit and diff search | Not listed |
+| **Updates as you edit** | Yes, with `watch` | Yes, automatic | Yes, with `watch` | Not listed | Not listed | Not listed |
+
+**Choose something else if** you need a language outside our list (CodeGraph, Graphify, Serena), exact references and safe renames (Serena), documents and images in the same graph (Graphify), or search across many company repositories (Sourcegraph). CodeGraph and Graphify are also far more widely used.
+
+**Choose code-brain if** you want to see and explore a project yourself as well as give it to an AI: the browser views, unused code, complexity, churn and architecture checks are in one local tool, and its call accuracy is [measured against a compiler](docs/BENCHMARKS.md).
+
+We have not run these tools side by side, so this table says nothing about which is faster or more accurate.
+
 ## Architecture
 
 The runtime is split into a Node product layer and a Python analytics layer.
