@@ -22,6 +22,7 @@ export class DocumentationBuilder {
   private graph: GraphModel;
   private projectRoot: string;
   private symbolIndex: Map<string, string>; // symbol name -> node id
+  private looseIndex: { lower: Map<string, string>; tail: Map<string, string> } | null = null;
 
   constructor(graph: GraphModel, projectRoot: string) {
     this.graph = graph;
@@ -346,21 +347,22 @@ export class DocumentationBuilder {
       return symbolId;
     }
     
-    // Try case-insensitive match
-    const lowerName = symbolName.toLowerCase();
-    for (const [name, id] of this.symbolIndex) {
-      if (name.toLowerCase() === lowerName) {
-        return id;
+    // Then ignoring case, then as the last part of a longer name. First match wins, as
+    // it would when scanning the index in order.
+    if (!this.looseIndex) {
+      this.looseIndex = { lower: new Map(), tail: new Map() };
+      for (const [name, id] of this.symbolIndex) {
+        const lower = name.toLowerCase();
+        if (!this.looseIndex.lower.has(lower)) this.looseIndex.lower.set(lower, id);
+        for (let i = 0; i < name.length; i++) {
+          const tail = name[i] === '.' || name[i] === '/' ? name.slice(i + 1) : '';
+          if (tail && !this.looseIndex.tail.has(tail)) this.looseIndex.tail.set(tail, id);
+        }
       }
     }
-    
-    // Try partial match (symbol name ends with the reference)
-    for (const [name, id] of this.symbolIndex) {
-      if (name.endsWith(`.${symbolName}`) || name.endsWith(`/${symbolName}`)) {
-        return id;
-      }
-    }
-    
+    symbolId = this.looseIndex.lower.get(symbolName.toLowerCase()) ?? this.looseIndex.tail.get(symbolName);
+    if (symbolId) return symbolId;
+
     return undefined;
   }
 

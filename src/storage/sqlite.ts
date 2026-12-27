@@ -1,13 +1,14 @@
+import { createHash } from "crypto";
 import Database from "better-sqlite3";
 import path from "path";
 import fs from "fs";
 import { createRequire } from "module";
 import {
   EdgeType,
+  GraphEdge,
   NodeType,
   ProjectMetadata,
   IndexState,
-  ProvenanceRecord,
   RankingScore,
   SourceSpan,
   GraphNode,
@@ -35,22 +36,157 @@ interface ProjectRow {
   updated_at: number;
 }
 
-interface ProvenanceRow {
-  node_id: string;
-  type: "parser" | "inference" | "config";
-  source_file: string;
-  source_start_col: number;
-  source_start_line: number;
-  source_end_col: number;
-  source_end_line: number;
-  source_text: string;
-  confidence: number;
+/** Raise this when parsing or linking changes, so `update` rebuilds graphs made by older versions. */
+const INDEX_VERSION = 1;
+
+interface NodeRow {
+  id: string;
+  type: string;
+  name: string;
+  full_name: string;
+  file_path: string | null;
+  start_line: number;
+  end_line: number;
+  start_col: number;
+  end_col: number;
+  summary: string;
+  metadata: string;
+  semantic_path: string | null;
+  namespace: string | null;
+  hierarchy_label: string | null;
+  semantic_role: string | null;
+  community_id: number | null;
+  importance: number;
+  is_entry_point: number;
+  is_dead: number;
+  is_bridge: number;
+  call_count_in: number;
+  call_count_out: number;
+  content_hash: string | null;
   created_at: number;
   updated_at: number;
 }
 
+interface EdgeRow {
+  id: string;
+  type: string;
+  from_id: string;
+  to_id: string;
+  resolved: number;
+  metadata: string;
+  spans: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+const NODE_COLUMNS = [
+  "file_path", "name", "full_name", "type", "start_line", "end_line", "start_col", "end_col", "summary", "metadata",
+  "semantic_path", "namespace", "hierarchy_label", "semantic_role", "community_id", "importance",
+  "is_entry_point", "is_dead", "is_bridge", "call_count_in", "call_count_out", "content_hash",
+] as const;
+const SEARCHED_COLUMNS = ["name", "full_name", "summary", "file_path"] as const;
+const EDGE_COLUMNS = ["from_id", "to_id", "type", "resolved", "metadata", "spans"] as const;
+
+type NodeValues = Record<(typeof NODE_COLUMNS)[number], string | number | null>;
+type EdgeValues = Record<(typeof EDGE_COLUMNS)[number], string | number | null>;
+
+function nodeValues(node: GraphNode): NodeValues {
+  const filePath = node.location?.file || null;
+  // These have their own columns, or repeat file_path; rowToNode puts them back.
+  const { isEntryPoint, isDead, isBridge, callCountIn, callCountOut, filePath: metadataPath, ...metadata } = node.metadata ?? {};
+  if (metadataPath !== undefined && metadataPath !== filePath) (metadata as Record<string, unknown>).filePath = metadataPath;
+  const summary = node.summary || "";
+  const fullName = node.fullName || node.name;
+  return {
+    file_path: filePath,
+    name: node.name,
+    full_name: fullName,
+    type: node.type,
+    start_line: node.location?.startLine ?? 0,
+    end_line: node.location?.endLine ?? 0,
+    start_col: node.location?.startCol ?? 0,
+    end_col: node.location?.endCol ?? 0,
+    summary,
+    metadata: JSON.stringify(metadata),
+    semantic_path: node.semanticPath || null,
+    namespace: node.namespace || null,
+    hierarchy_label: node.hierarchyLabel || null,
+    semantic_role: node.semanticRole || null,
+    community_id: node.communityId ?? null,
+    importance: node.importance || 0,
+    is_entry_point: isEntryPoint ? 1 : 0,
+    is_dead: isDead ? 1 : 0,
+    is_bridge: isBridge ? 1 : 0,
+    call_count_in: Number(callCountIn) || 0,
+    call_count_out: Number(callCountOut) || 0,
+    content_hash: node.contentHash ?? createHash("sha1")
+      .update([node.type, fullName, summary, node.location?.text ?? ""].join("\0"))
+      .digest("base64url")
+      .slice(0, 16),
+  };
+}
+
+function edgeValues(edge: GraphEdge, graph: GraphModel): EdgeValues {
+  // [startLine, startCol, endLine, endCol], plus the file when it isn't the source node's own.
+  const ownFile = graph.getNode(edge.from)?.location?.file;
+  const spans = (edge.sourceLocation ?? []).map((span) => [
+    span.startLine, span.startCol, span.endLine, span.endCol, ...(span.file === ownFile ? [] : [span.file]),
+  ]);
+  return {
+    from_id: edge.from,
+    to_id: edge.to,
+    type: edge.type,
+    resolved: edge.resolved ? 1 : 0,
+    metadata: JSON.stringify(edge.metadata || {}),
+    spans: spans.length > 0 ? JSON.stringify(spans) : null,
+  };
+}
+
+function rowToNode(row: NodeRow): GraphNode {
+  const metadata = row.metadata ? JSON.parse(row.metadata) : {};
+  if (row.file_path && metadata.filePath === undefined && !["project", "file"].includes(row.type)) metadata.filePath = row.file_path;
+  metadata.isEntryPoint = row.is_entry_point === 1;
+  metadata.isDead = row.is_dead === 1;
+  metadata.isBridge = row.is_bridge === 1;
+  metadata.callCountIn = row.call_count_in;
+  metadata.callCountOut = row.call_count_out;
+
+  const node = createGraphNode(
+    row.id,
+    row.type as NodeType,
+    row.name,
+    { file: row.file_path || "", startLine: row.start_line, endLine: row.end_line, startCol: row.start_col, endCol: row.end_col },
+    row.full_name,
+    row.summary || undefined,
+    metadata,
+  );
+  node.semanticPath = row.semantic_path || undefined;
+  node.namespace = row.namespace || undefined;
+  node.hierarchyLabel = row.hierarchy_label || undefined;
+  node.semanticRole = row.semantic_role || undefined;
+  node.communityId = row.community_id ?? undefined;
+  node.importance = row.importance || 0;
+  node.contentHash = row.content_hash ?? undefined;
+  node.provenance.createdAt = row.created_at;
+  node.provenance.updatedAt = row.updated_at;
+  return node;
+}
+
+function rowToEdge(row: EdgeRow, graph: GraphModel): GraphEdge {
+  const ownFile = graph.getNode(row.from_id)?.location?.file ?? "";
+  const spans: SourceSpan[] = row.spans
+    ? (JSON.parse(row.spans) as Array<[number, number, number, number, string?]>).map(([startLine, startCol, endLine, endCol, file]) =>
+        ({ file: file ?? ownFile, startLine, endLine, startCol, endCol }))
+    : [];
+  const edge = createGraphEdge(
+    row.id, row.type as EdgeType, row.from_id, row.to_id, Boolean(row.resolved), spans, row.metadata ? JSON.parse(row.metadata) : {},
+  );
+  edge.provenance.createdAt = row.created_at;
+  edge.provenance.updatedAt = row.updated_at;
+  return edge;
+}
+
 export class SQLiteStorage {
-  private provenanceByNode: Map<string, ProvenanceRow[]> | null = null;
   private db!: Database.Database;
   private sqliteVecAvailable = false;
 
@@ -123,7 +259,10 @@ export class SQLiteStorage {
       this.db.pragma("foreign_keys = ON");
       
       this.initialize();
-      runMigrations(this.db);
+      if (runMigrations(this.db)) {
+        // Hand the space freed by the migration back to the disk.
+        this.db.exec("VACUUM");
+      }
     } catch (error) {
       // If database is already created, try to close it
       if (this.db) {
@@ -167,6 +306,15 @@ export class SQLiteStorage {
     } catch (error) {
       throw new StorageError("Failed to initialize database", error);
     }
+  }
+
+  /** False when the stored graph was built by a version that extracted different data. */
+  isIndexCurrent(): boolean {
+    return this.db.pragma("user_version", { simple: true }) === INDEX_VERSION;
+  }
+
+  markIndexCurrent(): void {
+    this.db.pragma(`user_version = ${INDEX_VERSION}`);
   }
 
   getProjectId(projectRoot: string): string {
@@ -324,229 +472,133 @@ export class SQLiteStorage {
     tx();
   }
 
+  /**
+   * Makes the stored graph match `graph`, touching only rows that differ. Unchanged nodes
+   * keep their timestamps, embeddings and AI summaries.
+   */
   replaceGraph(projectRoot: string, graph: GraphModel): void {
-    const project = this.getProject(projectRoot);
-    if (!project) {
+    if (!this.getProject(projectRoot)) {
       throw new StorageError(
         "Project not initialized. Run code-brain init first.",
       );
     }
 
     const projectId = this.getProjectId(projectRoot);
-    const nodes = graph.getNodes();
-    const edges = graph.getEdges();
     const now = Date.now();
+    const nodes = this.compareRows(
+      this.db.prepare(`SELECT id, ${NODE_COLUMNS.join(", ")} FROM nodes WHERE project_id = ?`).iterate(projectId),
+      graph.getNodes().map((node) => node.id),
+      (id) => nodeValues(graph.getNode(id)!),
+      NODE_COLUMNS,
+    );
+    const edges = this.compareRows(
+      this.db.prepare(`SELECT id, ${EDGE_COLUMNS.join(", ")} FROM edges WHERE project_id = ?`).iterate(projectId),
+      graph.getEdges().map((edge) => edge.id),
+      (id) => edgeValues(graph.getEdge(id)!, graph),
+      EDGE_COLUMNS,
+    );
 
-    const tx = this.db.transaction(() => {
-      this.db
-        .prepare("DELETE FROM provenance WHERE project_id = ?")
-        .run(projectId);
-      this.db.prepare("DELETE FROM edges WHERE project_id = ?").run(projectId);
-      // Empty the search index in one pass. Otherwise the per-row delete trigger scans
-      // all of it for every node, which is quadratic on large projects.
-      this.db
-        .prepare("DELETE FROM nodes_fts WHERE node_id IN (SELECT id FROM nodes WHERE project_id = ?)")
-        .run(projectId);
-      this.db.prepare("DELETE FROM nodes WHERE project_id = ?").run(projectId);
+    const insert = (table: string, columns: readonly string[]) => this.db.prepare(
+      `INSERT INTO ${table} (id, project_id, ${columns.join(", ")}, created_at, updated_at)
+       VALUES (?, ?, ${columns.map(() => "?").join(", ")}, ?, ?)`,
+    );
+    const update = (table: string, columns: readonly string[]) => this.db.prepare(
+      `UPDATE ${table} SET ${columns.map((column) => `${column} = ?`).join(", ")}, updated_at = COALESCE(?, updated_at) WHERE id = ?`,
+    );
 
-      const insertNode = this.db.prepare(`
-        INSERT INTO nodes
-        (id, project_id, file_path, name, full_name, type, start_line, end_line, start_col, end_col, summary, metadata, 
-         semantic_path, namespace, hierarchy_label, semantic_role, community_id, importance, 
-         is_entry_point, is_dead, is_bridge, call_count_in, call_count_out, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
+    this.db.transaction(() => {
+      const deleteEdge = this.db.prepare("DELETE FROM edges WHERE id = ?");
+      for (const id of edges.removed) deleteEdge.run(id);
+      const deleteNode = this.db.prepare("DELETE FROM nodes WHERE id = ?");
+      for (const id of nodes.removed) deleteNode.run(id);
 
-      const insertEdge = this.db.prepare(`
-        INSERT INTO edges
-        (id, project_id, from_id, to_id, type, resolved, metadata, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-
-      const insertProv = this.db.prepare(`
-        INSERT INTO provenance
-        (id, project_id, node_id, type, source_file, source_start_col, source_start_line, source_end_col, source_end_line, source_text, confidence, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-
-      for (const node of nodes) {
-        const meta = node.metadata || {};
-        insertNode.run(
-          node.id,
-          projectId,
-          node.location?.file || null,
-          node.name,
-          node.fullName || node.name,
-          node.type,
-          node.location?.startLine ?? 0,
-          node.location?.endLine ?? 0,
-          node.location?.startCol ?? 0,
-          node.location?.endCol ?? 0,
-          node.summary || "",
-          JSON.stringify(meta),
-          node.semanticPath || null,
-          node.namespace || null,
-          node.hierarchyLabel || null,
-          node.semanticRole || null,
-          node.communityId || null,
-          node.importance || 0,
-          meta.isEntryPoint ? 1 : 0,
-          meta.isDead ? 1 : 0,
-          meta.isBridge ? 1 : 0,
-          (meta.callCountIn as number) || 0,
-          (meta.callCountOut as number) || 0,
-          node.provenance.createdAt || now,
-          node.provenance.updatedAt || now,
-        );
-
-        this.insertProvenanceSpans(
-          insertProv,
-          projectId,
-          node.id,
-          node.provenance,
-        );
+      const insertNode = insert("nodes", NODE_COLUMNS);
+      for (const [id, values] of nodes.added) insertNode.run(id, projectId, ...NODE_COLUMNS.map((c) => values[c]), now, now);
+      const updateNode = update("nodes", NODE_COLUMNS);
+      const rewritten: string[] = [];
+      for (const [id, values, changed] of nodes.changed) {
+        // A shifted line or a new importance score is not a change to the code itself.
+        const contentChanged = changed.has("content_hash");
+        if (contentChanged) rewritten.push(id);
+        updateNode.run(...NODE_COLUMNS.map((c) => values[c]), contentChanged ? now : null, id);
       }
 
-      for (const edge of edges) {
-        insertEdge.run(
-          edge.id,
-          projectId,
-          edge.from,
-          edge.to,
-          edge.type,
-          edge.resolved ? 1 : 0,
-          JSON.stringify(edge.metadata || {}),
-          edge.provenance.createdAt || now,
-          edge.provenance.updatedAt || now,
-        );
+      const insertEdge = insert("edges", EDGE_COLUMNS);
+      for (const [id, values] of edges.added) insertEdge.run(id, projectId, ...EDGE_COLUMNS.map((c) => values[c]), now, now);
+      const updateEdge = update("edges", EDGE_COLUMNS);
+      for (const [id, values] of edges.changed) updateEdge.run(...EDGE_COLUMNS.map((c) => values[c]), now, id);
 
-        // Nodes already store their source text; repeating it on every edge that points at
-        // them multiplies the database size.
-        this.insertProvenanceSpans(insertProv, projectId, edge.id, {
-          ...edge.provenance,
-          source: edge.provenance.source.map((source) => ({ ...source, text: undefined })),
-        });
+      this.updateSearchIndex(
+        [...nodes.removed, ...nodes.changed.filter(([, , changed]) => SEARCHED_COLUMNS.some((c) => changed.has(c))).map(([id]) => id)],
+        [...nodes.added, ...nodes.changed.filter(([, , changed]) => SEARCHED_COLUMNS.some((c) => changed.has(c)))],
+      );
+      this.dropDerivedContent(rewritten, nodes.removed);
+      // Scores describe the graph as a whole, so any change makes them out of date.
+      if (nodes.added.length + nodes.removed.length + edges.added.length + edges.removed.length > 0) {
+        this.db.prepare("DELETE FROM ranking_scores WHERE project_id = ?").run(projectId);
       }
-    });
+    })();
 
-    tx();
+    logger.debug(
+      `Saved graph: nodes +${nodes.added.length} ~${nodes.changed.length} -${nodes.removed.length}, ` +
+      `edges +${edges.added.length} ~${edges.changed.length} -${edges.removed.length}`,
+    );
+  }
+
+  private compareRows<C extends string, V extends Record<C, string | number | null>>(
+    stored: Iterable<unknown>,
+    ids: string[],
+    valuesFor: (id: string) => V,
+    columns: readonly C[],
+  ): { added: Array<[string, V]>; changed: Array<[string, V, Set<C>]>; removed: string[] } {
+    const pending = new Set(ids);
+    const changed: Array<[string, V, Set<C>]> = [];
+    const removed: string[] = [];
+    for (const row of stored as Iterable<V & { id: string }>) {
+      if (!pending.delete(row.id)) {
+        removed.push(row.id);
+        continue;
+      }
+      const values = valuesFor(row.id);
+      const different = columns.filter((column) => row[column] !== values[column]);
+      if (different.length > 0) changed.push([row.id, values, new Set(different)]);
+    }
+    return { added: [...pending].map((id) => [id, valuesFor(id)]), changed, removed };
+  }
+
+  /** Done in one pass: the search table can only find a node by scanning, so per-row deletes would be quadratic. */
+  private updateSearchIndex(outdated: string[], current: Array<[string, NodeValues, ...unknown[]]>): void {
+    if (outdated.length > 0) {
+      this.db.exec("CREATE TEMP TABLE IF NOT EXISTS outdated (id TEXT PRIMARY KEY); DELETE FROM outdated;");
+      const mark = this.db.prepare("INSERT OR IGNORE INTO outdated VALUES (?)");
+      for (const id of outdated) mark.run(id);
+      this.db.exec("DELETE FROM nodes_fts WHERE node_id IN (SELECT id FROM outdated)");
+    }
+    const insert = this.db.prepare(`INSERT INTO nodes_fts (node_id, ${SEARCHED_COLUMNS.join(", ")}) VALUES (?, ?, ?, ?, ?)`);
+    for (const [id, values] of current) insert.run(id, ...SEARCHED_COLUMNS.map((column) => values[column] ?? ""));
+  }
+
+  /** Embeddings and AI summaries describe code that has since changed or gone. */
+  private dropDerivedContent(rewritten: string[], removed: string[]): void {
+    const statements = ["DELETE FROM embeddings WHERE node_id = ?", "DELETE FROM summaries WHERE node_id = ?"].map((sql) => this.db.prepare(sql));
+    for (const id of rewritten) statements.forEach((statement) => statement.run(id));
+    try {
+      const vector = this.db.prepare("DELETE FROM vec_embeddings WHERE node_id = ?");
+      for (const id of [...rewritten, ...removed]) vector.run(id);
+    } catch {
+      // The vector table only exists when sqlite-vec is installed.
+    }
   }
 
   loadGraph(projectRoot: string): GraphModel {
     const projectId = this.getProjectId(projectRoot);
-    return this.withAllProvenance(projectId, () => this.readGraph(projectId));
-  }
-
-  private readGraph(projectId: string): GraphModel {
     const graph = new GraphModel();
-
-    const nodes = this.db
-      .prepare("SELECT * FROM nodes WHERE project_id = ?")
-      .all(projectId) as Array<{
-      id: string;
-      type: string;
-      name: string;
-      full_name: string;
-      file_path: string;
-      start_line: number;
-      end_line: number;
-      start_col: number;
-      end_col: number;
-      summary: string;
-      metadata: string;
-      semantic_path: string | null;
-      namespace: string | null;
-      hierarchy_label: string | null;
-      semantic_role: string | null;
-      community_id: number | null;
-      importance: number;
-      is_entry_point: number;
-      is_dead: number;
-      is_bridge: number;
-      call_count_in: number;
-      call_count_out: number;
-      created_at: number;
-      updated_at: number;
-    }>;
-
-    for (const row of nodes) {
-      const source: SourceSpan = {
-        file: row.file_path || "",
-        startLine: row.start_line,
-        endLine: row.end_line,
-        startCol: row.start_col,
-        endCol: row.end_col,
-      };
-
-      const metadata = row.metadata ? JSON.parse(row.metadata) : {};
-      // Add analytics flags to metadata
-      metadata.isEntryPoint = row.is_entry_point === 1;
-      metadata.isDead = row.is_dead === 1;
-      metadata.isBridge = row.is_bridge === 1;
-      metadata.callCountIn = row.call_count_in;
-      metadata.callCountOut = row.call_count_out;
-
-      const node = createGraphNode(
-        row.id,
-        row.type as NodeType,
-        row.name,
-        source,
-        row.full_name,
-        row.summary || undefined,
-        metadata,
-      );
-
-      // Restore semantic fields
-      node.semanticPath = row.semantic_path || undefined;
-      node.namespace = row.namespace || undefined;
-      node.hierarchyLabel = row.hierarchy_label || undefined;
-      node.semanticRole = row.semantic_role || undefined;
-      node.communityId = row.community_id || undefined;
-      node.importance = row.importance || 0;
-
-      node.provenance = this.getProvenanceFor(
-        row.id,
-        projectId,
-        row.created_at,
-        row.updated_at,
-      );
-      graph.addNode(node);
+    for (const row of this.db.prepare("SELECT * FROM nodes WHERE project_id = ?").iterate(projectId)) {
+      graph.addNode(rowToNode(row as NodeRow));
     }
-
-    const edges = this.db
-      .prepare("SELECT * FROM edges WHERE project_id = ?")
-      .all(projectId) as Array<{
-      id: string;
-      type: string;
-      from_id: string;
-      to_id: string;
-      resolved: number;
-      metadata: string;
-      created_at: number;
-      updated_at: number;
-    }>;
-
-    for (const row of edges) {
-      const sourceSpans = this.getSourceSpans(row.id, projectId);
-      const edge = createGraphEdge(
-        row.id,
-        row.type as EdgeType,
-        row.from_id,
-        row.to_id,
-        Boolean(row.resolved),
-        sourceSpans,
-        row.metadata ? JSON.parse(row.metadata) : {},
-      );
-
-      edge.provenance = this.getProvenanceFor(
-        row.id,
-        projectId,
-        row.created_at,
-        row.updated_at,
-      );
-      graph.addEdge(edge);
+    for (const row of this.db.prepare("SELECT * FROM edges WHERE project_id = ?").iterate(projectId)) {
+      graph.addEdge(rowToEdge(row as EdgeRow, graph));
     }
-
     return graph;
   }
 
@@ -580,75 +632,8 @@ export class SQLiteStorage {
       nodeParams = [projectId];
     }
 
-    const nodes = this.db.prepare(nodeQuery).all(...nodeParams) as Array<{
-      id: string;
-      type: string;
-      name: string;
-      full_name: string;
-      file_path: string;
-      start_line: number;
-      end_line: number;
-      start_col: number;
-      end_col: number;
-      summary: string;
-      metadata: string;
-      semantic_path: string | null;
-      namespace: string | null;
-      hierarchy_label: string | null;
-      semantic_role: string | null;
-      community_id: number | null;
-      importance: number;
-      is_entry_point: number;
-      is_dead: number;
-      is_bridge: number;
-      call_count_in: number;
-      call_count_out: number;
-      created_at: number;
-      updated_at: number;
-    }>;
-
-    // Load nodes
-    for (const row of nodes) {
-      const source: SourceSpan = {
-        file: row.file_path || "",
-        startLine: row.start_line,
-        endLine: row.end_line,
-        startCol: row.start_col,
-        endCol: row.end_col,
-      };
-
-      const metadata = row.metadata ? JSON.parse(row.metadata) : {};
-      metadata.isEntryPoint = row.is_entry_point === 1;
-      metadata.isDead = row.is_dead === 1;
-      metadata.isBridge = row.is_bridge === 1;
-      metadata.callCountIn = row.call_count_in;
-      metadata.callCountOut = row.call_count_out;
-
-      const node = createGraphNode(
-        row.id,
-        row.type as NodeType,
-        row.name,
-        source,
-        row.full_name,
-        row.summary || undefined,
-        metadata,
-      );
-
-      node.semanticPath = row.semantic_path || undefined;
-      node.namespace = row.namespace || undefined;
-      node.hierarchyLabel = row.hierarchy_label || undefined;
-      node.semanticRole = row.semantic_role || undefined;
-      node.communityId = row.community_id || undefined;
-      node.importance = row.importance || 0;
-
-      node.provenance = this.getProvenanceFor(
-        row.id,
-        projectId,
-        row.created_at,
-        row.updated_at,
-      );
-      graph.addNode(node);
-    }
+    const nodes = this.db.prepare(nodeQuery).all(...nodeParams) as NodeRow[];
+    for (const row of nodes) graph.addNode(rowToNode(row));
 
     // Load edges between loaded nodes only
     const nodeIds = new Set(nodes.map(n => n.id));
@@ -670,44 +655,8 @@ export class SQLiteStorage {
       edgeParams = [projectId];
     }
 
-    const edges = this.db.prepare(edgeQuery).all(...edgeParams) as Array<{
-      id: string;
-      type: string;
-      from_id: string;
-      to_id: string;
-      resolved: number;
-      metadata: string;
-      created_at: number;
-      updated_at: number;
-    }>;
-
-    for (const row of edges) {
-      // Only add edges where both nodes are loaded
-      if (nodeIds.has(row.from_id) && nodeIds.has(row.to_id)) {
-        const sourceSpans = this.getSourceSpans(row.id, projectId);
-        const edge = createGraphEdge(
-          row.id,
-          row.type as EdgeType,
-          row.from_id,
-          row.to_id,
-          Boolean(row.resolved),
-          sourceSpans,
-          row.metadata ? JSON.parse(row.metadata) : {},
-        );
-
-        edge.provenance = this.getProvenanceFor(
-          row.id,
-          projectId,
-          row.created_at,
-          row.updated_at,
-        );
-        
-        try {
-          graph.addEdge(edge);
-        } catch {
-          // Skip edges with missing nodes (shouldn't happen but be defensive)
-        }
-      }
+    for (const row of this.db.prepare(edgeQuery).all(...edgeParams) as EdgeRow[]) {
+      if (nodeIds.has(row.from_id) && nodeIds.has(row.to_id)) graph.addEdge(rowToEdge(row, graph));
     }
 
     logger.info(`Loaded graph level ${level}: ${nodes.length} nodes, ${graph.getEdges().length} edges`);
@@ -718,79 +667,10 @@ export class SQLiteStorage {
    * Load nodes by namespace for on-demand expansion.
    */
   loadNodesByNamespace(projectRoot: string, namespace: string): GraphNode[] {
-    const projectId = this.getProjectId(projectRoot);
-    
-    const nodes = this.db
+    const rows = this.db
       .prepare("SELECT * FROM nodes WHERE project_id = ? AND (namespace = ? OR namespace LIKE ?) ORDER BY importance DESC LIMIT 500")
-      .all(projectId, namespace, `${namespace}.%`) as Array<{
-      id: string;
-      type: string;
-      name: string;
-      full_name: string;
-      file_path: string;
-      start_line: number;
-      end_line: number;
-      start_col: number;
-      end_col: number;
-      summary: string;
-      metadata: string;
-      semantic_path: string | null;
-      namespace: string | null;
-      hierarchy_label: string | null;
-      semantic_role: string | null;
-      community_id: number | null;
-      importance: number;
-      is_entry_point: number;
-      is_dead: number;
-      is_bridge: number;
-      call_count_in: number;
-      call_count_out: number;
-      created_at: number;
-      updated_at: number;
-    }>;
-
-    return nodes.map(row => {
-      const source: SourceSpan = {
-        file: row.file_path || "",
-        startLine: row.start_line,
-        endLine: row.end_line,
-        startCol: row.start_col,
-        endCol: row.end_col,
-      };
-
-      const metadata = row.metadata ? JSON.parse(row.metadata) : {};
-      metadata.isEntryPoint = row.is_entry_point === 1;
-      metadata.isDead = row.is_dead === 1;
-      metadata.isBridge = row.is_bridge === 1;
-      metadata.callCountIn = row.call_count_in;
-      metadata.callCountOut = row.call_count_out;
-
-      const node = createGraphNode(
-        row.id,
-        row.type as NodeType,
-        row.name,
-        source,
-        row.full_name,
-        row.summary || undefined,
-        metadata,
-      );
-
-      node.semanticPath = row.semantic_path || undefined;
-      node.namespace = row.namespace || undefined;
-      node.hierarchyLabel = row.hierarchy_label || undefined;
-      node.semanticRole = row.semantic_role || undefined;
-      node.communityId = row.community_id || undefined;
-      node.importance = row.importance || 0;
-
-      node.provenance = this.getProvenanceFor(
-        row.id,
-        projectId,
-        row.created_at,
-        row.updated_at,
-      );
-
-      return node;
-    });
+      .all(this.getProjectId(projectRoot), namespace, `${namespace}.%`) as NodeRow[];
+    return rows.map(rowToNode);
   }
 
   saveRankingScores(projectRoot: string, scores: RankingScore[]): void {
@@ -1413,169 +1293,6 @@ export class SQLiteStorage {
     }
     
     return summaries;
-  }
-
-  /**
-   * Convert a database row to a GraphNode.
-   */
-  private rowToGraphNode(
-    row: {
-      id: string;
-      type: string;
-      name: string;
-      full_name: string;
-      file_path: string;
-      start_line: number;
-      end_line: number;
-      start_col: number;
-      end_col: number;
-      summary: string;
-      metadata: string;
-      semantic_path: string | null;
-      namespace: string | null;
-      hierarchy_label: string | null;
-      semantic_role: string | null;
-      community_id: number | null;
-      importance: number;
-      created_at: number;
-      updated_at: number;
-    },
-    projectId: string,
-  ): GraphNode {
-    const source: SourceSpan = {
-      file: row.file_path || "",
-      startLine: row.start_line,
-      endLine: row.end_line,
-      startCol: row.start_col,
-      endCol: row.end_col,
-    };
-
-    const node = createGraphNode(
-      row.id,
-      row.type as NodeType,
-      row.name,
-      source,
-      row.full_name,
-      row.summary || undefined,
-      row.metadata ? JSON.parse(row.metadata) : {},
-    );
-
-    // Restore semantic fields
-    node.semanticPath = row.semantic_path || undefined;
-    node.namespace = row.namespace || undefined;
-    node.hierarchyLabel = row.hierarchy_label || undefined;
-    node.semanticRole = row.semantic_role || undefined;
-    node.communityId = row.community_id || undefined;
-    node.importance = row.importance || 0;
-
-    node.provenance = this.getProvenanceFor(
-      row.id,
-      projectId,
-      row.created_at,
-      row.updated_at,
-    );
-
-    return node;
-  }
-
-  private insertProvenanceSpans(
-    insertProv: Database.Statement,
-    projectId: string,
-    nodeId: string,
-    provenance: ProvenanceRecord,
-  ): void {
-    const sourceSpans =
-      provenance.source.length > 0
-        ? provenance.source
-        : [
-            {
-              file: "",
-              startLine: 0,
-              endLine: 0,
-              startCol: 0,
-              endCol: 0,
-            },
-          ];
-
-    let index = 0;
-    for (const source of sourceSpans) {
-      insertProv.run(
-        stableId(
-          "prov",
-          projectId,
-          nodeId,
-          source.file || "",
-          source.startLine,
-          source.startCol,
-          index++,
-        ),
-        projectId,
-        nodeId,
-        provenance.type,
-        source.file || "",
-        source.startCol || 0,
-        source.startLine || 0,
-        source.endCol || 0,
-        source.endLine || 0,
-        source.text || "",
-        provenance.confidence,
-        provenance.createdAt,
-        provenance.updatedAt,
-      );
-    }
-  }
-
-  /** Rows for one node or edge, from the bulk map while a whole graph is loading. */
-  private provenanceRows(nodeId: string, projectId: string): ProvenanceRow[] {
-    if (this.provenanceByNode) return this.provenanceByNode.get(nodeId) ?? [];
-    return this.db
-      .prepare("SELECT * FROM provenance WHERE project_id = ? AND node_id = ?")
-      .all(projectId, nodeId) as ProvenanceRow[];
-  }
-
-  /** One query for the whole project instead of three for every node and edge. */
-  private withAllProvenance<T>(projectId: string, load: () => T): T {
-    const byNode = new Map<string, ProvenanceRow[]>();
-    const rows = this.db.prepare("SELECT * FROM provenance WHERE project_id = ?").iterate(projectId) as Iterable<ProvenanceRow>;
-    for (const row of rows) {
-      const existing = byNode.get(row.node_id);
-      if (existing) existing.push(row);
-      else byNode.set(row.node_id, [row]);
-    }
-    this.provenanceByNode = byNode;
-    try {
-      return load();
-    } finally {
-      this.provenanceByNode = null;
-    }
-  }
-
-  private getSourceSpans(nodeId: string, projectId: string): SourceSpan[] {
-    return this.provenanceRows(nodeId, projectId).map((row) => ({
-      file: row.source_file,
-      startLine: row.source_start_line,
-      endLine: row.source_end_line,
-      startCol: row.source_start_col,
-      endCol: row.source_end_col,
-      text: row.source_text || undefined,
-    }));
-  }
-
-  private getProvenanceFor(
-    nodeId: string,
-    projectId: string,
-    fallbackCreatedAt: number,
-    fallbackUpdatedAt: number,
-  ): ProvenanceRecord {
-    const row = this.provenanceRows(nodeId, projectId)[0];
-    return {
-      nodeId,
-      type: row?.type || "parser",
-      source: this.getSourceSpans(nodeId, projectId),
-      confidence: row?.confidence ?? 1,
-      createdAt: row?.created_at ?? fallbackCreatedAt,
-      updatedAt: row?.updated_at ?? fallbackUpdatedAt,
-    };
   }
 
   private getFileCount(projectId: string): number {

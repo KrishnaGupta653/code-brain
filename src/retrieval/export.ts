@@ -21,7 +21,7 @@ import {
   CBv2EdgeTypeCode,
 } from "../types/models.js";
 import { GraphModel } from "../graph/index.js";
-import { logger } from "../utils/index.js";
+import { logger, readSource } from "../utils/index.js";
 import { applySemanticCompression } from "./semantic-compression.js";
 
 export interface ExportOptions {
@@ -520,8 +520,11 @@ export class ExportEngine {
       .slice(0, 20);
     
     for (const node of sortedByImportance) {
-      if (node.location?.text && node.metadata) {
-        const snippet = this.extractSignatureSnippet(node.location.text, node.type, node.metadata);
+      const text = node.type === 'file' || node.type === 'project'
+        ? undefined
+        : readSource(node.location, this.projectRoot || this.projectMetadata.root);
+      if (text && node.metadata) {
+        const snippet = this.extractSignatureSnippet(text, node.type, node.metadata);
         if (snippet) {
           node.metadata = { ...node.metadata, snippet };
         }
@@ -640,9 +643,12 @@ export class ExportEngine {
       // Include only essential metadata
       if (node.metadata?.exported) compressed.exported = true;
       if (node.metadata?.testFile) compressed.testFile = true;
+      // The snippet is the signature, so parameters are only listed without one.
       if (node.metadata?.snippet) compressed.snippet = node.metadata.snippet;
-      if (node.metadata?.params) compressed.params = node.metadata.params;
-      if (node.metadata?.returnType) compressed.returnType = node.metadata.returnType;
+      else {
+        if (node.metadata?.params) compressed.params = node.metadata.params;
+        if (node.metadata?.returnType && node.metadata.returnType !== 'unknown') compressed.returnType = node.metadata.returnType;
+      }
 
       return compressed;
     });

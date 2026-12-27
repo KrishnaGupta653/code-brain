@@ -42,7 +42,7 @@ export class GraphAnalytics {
         ...(node.metadata ?? {}),
         isBridge: bridges.has(node.id),
         isDead: dead.has(node.id),
-        recencyWeight: parseFloat(recencyWeight.toFixed(3)),
+        ...(recencyWeight !== 1 && { recencyWeight: parseFloat(recencyWeight.toFixed(3)) }),
       };
     }
 
@@ -142,41 +142,28 @@ export class GraphAnalytics {
     const N = nodes.length;
     if (N === 0) return new Map();
 
-    const scores = new Map<string, number>(nodes.map(n => [n.id, 1 / N]));
-    const edges = this.graph.getEdges();
-    const outDegree = new Map<string, number>();
-    for (const edge of edges) outDegree.set(edge.from, (outDegree.get(edge.from) ?? 0) + 1);
-    const next = new Map<string, number>();
+    // Arrays indexed by position: this loop runs 50 times over every edge.
+    const position = new Map(nodes.map((node, index) => [node.id, index]));
+    const edges = this.graph.getEdges().filter((edge) => position.has(edge.from) && position.has(edge.to));
+    const from = Int32Array.from(edges, (edge) => position.get(edge.from)!);
+    const to = Int32Array.from(edges, (edge) => position.get(edge.to)!);
+    const outDegree = new Int32Array(N);
+    for (const index of from) outDegree[index]++;
 
+    let scores = new Float64Array(N).fill(1 / N);
     for (let iter = 0; iter < iterations; iter++) {
-      next.clear();
-      nodes.forEach(n => next.set(n.id, (1 - damping) / N));
-
-      // Dangling node mass: nodes with no outgoing edges distribute their mass uniformly
+      // Nodes without outgoing edges share their score with everyone.
       let danglingMass = 0;
-      for (const n of nodes) {
-        if (!outDegree.has(n.id)) {
-          danglingMass += scores.get(n.id) ?? 0;
-        }
-      }
-      const danglingContrib = damping * danglingMass / N;
+      for (let i = 0; i < N; i++) if (outDegree[i] === 0) danglingMass += scores[i];
+      const next = new Float64Array(N).fill((1 - damping) / N + (damping * danglingMass) / N);
+      for (let e = 0; e < from.length; e++) next[to[e]] += (damping * scores[from[e]]) / outDegree[from[e]];
 
-      for (const edge of edges) {
-        const outDeg = outDegree.get(edge.from)!;
-        const contrib = damping * (scores.get(edge.from) ?? 0) / outDeg;
-        next.set(edge.to, (next.get(edge.to) ?? 0) + contrib);
-      }
-
-      nodes.forEach(n => next.set(n.id, (next.get(n.id) ?? 0) + danglingContrib));
-
-      // Normalize
-      const total = Array.from(next.values()).reduce((a, b) => a + b, 0);
-      if (total > 0) next.forEach((v, k) => next.set(k, v / total));
-
-      scores.clear();
-      next.forEach((v, k) => scores.set(k, v));
+      let total = 0;
+      for (const value of next) total += value;
+      if (total > 0) for (let i = 0; i < N; i++) next[i] /= total;
+      scores = next;
     }
-    return scores;
+    return new Map(nodes.map((node, index) => [node.id, scores[index]]));
   }
 
   /**

@@ -22,7 +22,6 @@ const MIGRATIONS: Migration[] = [
       db.exec(`
         CREATE INDEX IF NOT EXISTS idx_nodes_project_type ON nodes(project_id, type);
         CREATE INDEX IF NOT EXISTS idx_edges_type ON edges(project_id, type);
-        CREATE INDEX IF NOT EXISTS idx_prov_node ON provenance(project_id, node_id);
         CREATE INDEX IF NOT EXISTS idx_files_project ON files(project_id);
         CREATE INDEX IF NOT EXISTS idx_ranking_project ON ranking_scores(project_id, score DESC);
       `);
@@ -342,8 +341,44 @@ const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    version: 15,
+    description: 'Store locations on edges, drop the provenance table and redundant indexes',
+    up: (db) => {
+      const has = (table: string, column: string) =>
+        (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).some((c) => c.name === column);
+      if (!has('nodes', 'content_hash')) db.exec('ALTER TABLE nodes ADD COLUMN content_hash TEXT');
+      if (!has('edges', 'spans')) db.exec('ALTER TABLE edges ADD COLUMN spans TEXT');
+
+      const provenance = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'provenance'").get();
+      if (provenance) {
+        // Keep call sites readable until the next index run rewrites them.
+        db.exec(`
+          CREATE INDEX IF NOT EXISTS idx_provenance_node_id ON provenance(node_id);
+          UPDATE edges SET spans = (
+            SELECT json_group_array(json_array(source_start_line, source_start_col, source_end_line, source_end_col, source_file))
+            FROM provenance p WHERE p.node_id = edges.id AND p.source_start_line > 0
+          );
+          DROP TABLE provenance;
+        `);
+      }
+      // The search table is maintained by replaceGraph in one pass; the triggers scanned it once per row.
+      db.exec(`
+        DROP TRIGGER IF EXISTS nodes_fts_insert;
+        DROP TRIGGER IF EXISTS nodes_fts_delete;
+        DROP TRIGGER IF EXISTS nodes_fts_update;
+        DROP INDEX IF EXISTS idx_nodes_project_id;
+        DROP INDEX IF EXISTS idx_nodes_type;
+        DROP INDEX IF EXISTS idx_nodes_exported;
+        DROP INDEX IF EXISTS idx_edges_project_id;
+        DROP INDEX IF EXISTS idx_edges_type;
+        DROP INDEX IF EXISTS idx_files_path;
+      `);
+    },
+  },
 ];
-export function runMigrations(db: Database.Database): void {
+/** Returns true when an existing database was upgraded to the compact layout. */
+export function runMigrations(db: Database.Database): boolean {
   // Check if schema_version table exists
   const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='schema_version'").all() as Array<{ name: string }>;
   
@@ -386,7 +421,10 @@ export function runMigrations(db: Database.Database): void {
   const pending = MIGRATIONS.filter(m => m.version > currentVersion);
 
   if (pending.length === 0) {
-    return;
+    return false;
+  }
+  if (currentVersion > 0 && currentVersion < 15) {
+    logger.info('Upgrading the database to a smaller format. This happens once.');
   }
 
   logger.debug(`Running ${pending.length} database migration(s)...`);
@@ -400,4 +438,6 @@ export function runMigrations(db: Database.Database): void {
     tx();
     logger.debug(`Migration v${migration.version} applied: ${migration.description}`);
   }
+
+  return currentVersion > 0 && currentVersion < 15;
 }

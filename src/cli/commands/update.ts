@@ -1,85 +1,35 @@
 import { indexCommand } from './index.js';
-import { logger, getDbPath, scanSourceFiles } from '../../utils/index.js';
+import { logger, getDbPath, hashFile, scanSourceFiles } from '../../utils/index.js';
 import { SQLiteStorage } from '../../storage/index.js';
-import { Parser } from '../../parser/index.js';
 import { ConfigManager } from '../../config/index.js';
 
+/**
+ * Brings the graph up to date. Links depend on every file's symbols, so the graph is
+ * rebuilt in memory (fast) and only the rows that differ are written (the slow part).
+ */
 export async function updateCommand(projectRoot: string): Promise<void> {
-  logger.info('Updating graph index incrementally...');
-
   try {
-    const configManager = new ConfigManager(projectRoot);
-    const config = configManager.getConfig();
-    const include = config.include || ['**'];
-    const exclude = config.exclude || ['node_modules', 'dist'];
-
-    const allFiles = scanSourceFiles(projectRoot, include, exclude);
+    const config = new ConfigManager(projectRoot).getConfig();
+    const files = scanSourceFiles(projectRoot, config.include || ['**'], config.exclude || ['node_modules', 'dist']);
 
     const storage = new SQLiteStorage(getDbPath(projectRoot));
-    const knownHashes = storage.getFileHashes(projectRoot);
-
-    const changedOrNew: string[] = [];
-    for (const file of allFiles) {
-      const hash = Parser.parseFile(file).hash;
-      const existing = knownHashes.get(file);
-      if (!existing || existing !== hash) {
-        changedOrNew.push(file);
-      }
-    }
-
-    const deletedFiles: string[] = [];
-    for (const existingPath of knownHashes.keys()) {
-      if (!allFiles.includes(existingPath)) {
-        deletedFiles.push(existingPath);
-      }
-    }
-
-    const existingGraph = storage.loadGraph(projectRoot);
+    const known = storage.getFileHashes(projectRoot);
+    const isCurrent = storage.isIndexCurrent();
     storage.close();
 
-    if (changedOrNew.length === 0 && deletedFiles.length === 0) {
+    const present = new Set(files);
+    const changed = files.filter((file) => known.get(file) !== hashFile(file)).length;
+    const deleted = [...known.keys()].filter((file) => !present.has(file)).length;
+
+    if (isCurrent && changed === 0 && deleted === 0) {
       logger.success('No changes detected. Graph is up to date.');
       return;
     }
 
-    const impacted = new Set(changedOrNew);
-    const fileNodes = existingGraph.getNodes().filter(node => node.type === 'file');
-    const fileIdToPath = new Map(
-      fileNodes.map(node => [node.id, String(node.fullName || node.metadata?.filePath || node.location?.file || '')])
-    );
-
-    const queue = [...changedOrNew];
-    let _head = 0;
-    while (_head < queue.length) {
-      const currentPath = queue[_head++];
-      const currentFileNode = fileNodes.find(node => fileIdToPath.get(node.id) === currentPath);
-      if (!currentFileNode) {
-        continue;
-      }
-
-      const incoming = existingGraph
-        .getIncomingEdges(currentFileNode.id)
-        .filter(edge => ['IMPORTS', 'DEPENDS_ON', 'TESTS'].includes(edge.type));
-
-      for (const edge of incoming) {
-        const fromPath = fileIdToPath.get(edge.from);
-        if (fromPath && !impacted.has(fromPath)) {
-          impacted.add(fromPath);
-          queue.push(fromPath);
-        }
-      }
-    }
-
-    logger.info(
-      `Detected ${changedOrNew.length} changed/new and ${deletedFiles.length} deleted files. Re-indexing ${impacted.size} impacted files.`
-    );
-
-    // Rebuild the persisted graph exactly after change detection. The previous
-    // partial merge path could drop symbol-level relationships to unchanged
-    // files because import binding resolution needs the full repository context.
+    logger.info(isCurrent
+      ? `Updating: ${changed} changed or new, ${deleted} deleted files`
+      : 'This index was made by an older version of code-brain; rebuilding it');
     await indexCommand(projectRoot);
-
-    logger.success('Graph updated incrementally');
   } catch (error) {
     logger.error('Update failed', error);
     throw error;

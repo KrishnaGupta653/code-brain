@@ -5,9 +5,9 @@ import { ConfigManager } from '../../config/index.js';
 import { GraphBuilder } from '../../graph/index.js';
 import { GraphModel } from '../../graph/index.js';
 import { SQLiteStorage } from '../../storage/index.js';
-import { logger, getDbPath, scanSourceFiles } from '../../utils/index.js';
+import { logger, getDbPath, hashFile, scanSourceFiles } from '../../utils/index.js';
 import { Parser } from '../../parser/index.js';
-import { GraphEdge, GraphNode, SourceSpan } from '../../types/models.js';
+import { GraphEdge, GraphNode, ParsedFile, SourceSpan } from '../../types/models.js';
 import { PythonBridge } from '../../python/bridge.js';
 import { createEmbeddingProvider, resolveApiKey } from '../../embeddings/index.js';
 import { EmbeddingGenerator } from '../../embeddings/generator.js';
@@ -18,6 +18,8 @@ export interface IndexCommandOptions {
   gitBlame?: boolean;
   includeDocs?: boolean;
   includeAPI?: boolean;
+  /** Parsed files kept between runs in one process, e.g. by `watch` */
+  parseCache?: Map<string, ParsedFile>;
 }
 
 export async function indexCommand(
@@ -49,7 +51,7 @@ export async function indexCommand(
       ? options.filesToIndex
       : allFiles;
 
-    const builder = new GraphBuilder();
+    const builder = new GraphBuilder(options.parseCache);
     const partialGraph = await builder.buildFromRepository(projectRoot, include, exclude, filesToIndex);
 
     // Optionally enrich with git metadata
@@ -159,7 +161,8 @@ export async function indexCommand(
 
     const builderHashes = builder.getFileHashes();
     const fileHashRecords = filesToIndex.map(filePath => {
-      const info = builderHashes.get(filePath) || { hash: '', language: 'unknown', size: 0 };
+      // A file that failed to parse still needs its hash, or `update` would see it as changed forever.
+      const info = builderHashes.get(filePath) || { hash: hashFile(filePath), language: 'unknown', size: 0 };
       return {
         path: filePath,
         ...info
@@ -193,6 +196,7 @@ export async function indexCommand(
       status: 'idle'
     });
 
+    storage.markIndexCurrent();
     logger.success(`Indexing complete. ${stats.nodeCount} nodes, ${stats.edgeCount} edges`);
 
     // Auto-generate embeddings if configured

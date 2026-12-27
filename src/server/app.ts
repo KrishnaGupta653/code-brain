@@ -513,6 +513,7 @@ export async function createGraphServer(
   let queryEngine = new QueryEngine(graph, storage, activeProjectRoot);
   let graphStats = graph.getStats();
   let analytics = computeAnalytics(graph, activeProjectRoot);
+  // Only the Python analytics stores scores; otherwise derive them from the loaded graph.
   let rankingScores = storage.getRankingScores(resolvedProjectRoot);
   if (rankingScores.length === 0) {
     rankingScores = Object.entries(analytics.importance).map(([nodeId, score]) => ({
@@ -523,7 +524,6 @@ export async function createGraphServer(
         centrality: Number(analytics.centrality[nodeId] || 0),
       },
     }));
-    storage.saveRankingScores(resolvedProjectRoot, rankingScores);
   }
   let rankingByNode = new Map(rankingScores.map((score) => [score.nodeId, score]));
 

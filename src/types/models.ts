@@ -94,6 +94,9 @@ export interface GraphNode {
   
   // Analytics fields
   communityId?: number; // Cluster/community assignment from analytics
+
+  /** Fingerprint of the source behind this node; changes only when the code does */
+  contentHash?: string;
 }
 
 export interface GraphEdge {

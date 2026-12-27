@@ -16,7 +16,7 @@ import {
   ParsedImportBinding,
   ParsedSymbol,
 } from "../types/models.js";
-import { logger, scanSourceFiles, stableId } from "../utils/index.js";
+import { hashFile, logger, scanSourceFiles, stableId } from "../utils/index.js";
 
 interface ResolvedImportTarget {
   type: "file" | "module";
@@ -90,6 +90,9 @@ export class GraphBuilder {
   private pathAliases: PathAlias[] = [];
   private provenanceTracker = new ProvenanceTracker();
 
+  /** Pass the same cache to later builds to skip parsing files that have not changed. */
+  constructor(private parseCache?: Map<string, ParsedFile>) {}
+
   async buildFromRepository(
     root: string,
     include: string[] = ["**"],
@@ -144,10 +147,27 @@ export class GraphBuilder {
     });
 
     // Parse files (parallel or sequential)
-    if (useParallel && files.length >= 10) {
-      await this.parseFilesParallel(files, onProgress);
+    const parsed = new Map<string, ParsedFile>();
+    for (const file of files) {
+      const previous = this.parseCache?.get(file);
+      if (previous && previous.hash === hashFile(file)) parsed.set(file, previous);
+    }
+    const toParse = files.filter((file) => !parsed.has(file));
+    if (useParallel && toParse.length >= 10) {
+      await this.parseFilesParallel(toParse, parsed, onProgress);
     } else {
-      await this.parseFilesSequential(files, true, onProgress);
+      await this.parseFilesSequential(toParse, parsed, true, onProgress);
+    }
+
+    // Workers finish in any order; adding files in a fixed one keeps the graph reproducible.
+    this.parseCache?.clear();
+    for (const file of files) {
+      const result = parsed.get(file);
+      if (!result) continue;
+      this.parseCache?.set(file, result);
+      this.parsedFiles.set(file, result);
+      this.addFileAndSymbols(file, result);
+      this.fileHashMap.set(file, { hash: result.hash, language: result.language, size: fs.statSync(file).size });
     }
 
     onProgress?.({ phase: "relationships", message: "Building import relationships..." });
@@ -170,16 +190,6 @@ export class GraphBuilder {
     analytics.run();
     analytics.populateCallCounts();
     
-    // Store topological sort in project node metadata
-    const topoOrder = analytics.topologicalSort();
-    const projNode = this.graph.getNode(this.projectId);
-    if (projNode) {
-      projNode.metadata = {
-        ...(projNode.metadata ?? {}),
-        buildOrder: topoOrder,
-      };
-    }
-
     logger.success(
       `Graph built. ${this.graph.getStats().nodeCount} nodes, ${this.graph.getStats().edgeCount} edges`,
     );
@@ -308,6 +318,7 @@ export class GraphBuilder {
         entryPoints: parsed.entryPoints,
       },
     );
+    fileNode.contentHash = parsed.hash;
     this.graph.addNode(fileNode);
     this.graph.addEdge(
       createGraphEdge(
@@ -320,15 +331,20 @@ export class GraphBuilder {
       ),
     );
 
+    const occurrences = new Map<string, number>();
     for (const symbol of parsed.symbols) {
+      // Count repeats rather than using the line, so editing the top of a file does not
+      // change the identity of everything below it.
+      const signature = `${symbol.type}:${symbol.owner || ""}:${symbol.name}`;
+      const occurrence = occurrences.get(signature) ?? 0;
+      occurrences.set(signature, occurrence + 1);
       const symbolId = stableId(
         "sym",
         filePath,
         symbol.type,
         symbol.owner || "",
         symbol.name,
-        symbol.location.startLine,
-        symbol.location.startCol,
+        occurrence,
       );
       this.symbolIdMap.set(
         `${filePath}::${symbol.owner || ""}::${symbol.name}`,
@@ -874,8 +890,8 @@ export class GraphBuilder {
           true,
           [call.location],
           {
-            fullName: call.fullName,
-            resolvedViaImport: importResolverMap.has(call.name),
+            ...(call.fullName !== call.name && { fullName: call.fullName }),
+            ...(importResolverMap.has(call.name) && { resolvedViaImport: true }),
           },
         ),
       );
@@ -915,7 +931,6 @@ export class GraphBuilder {
         false,
         [call.location],
         {
-          inferred: false,
           unresolvedName: call.name,
         },
       ),
@@ -1233,6 +1248,7 @@ export class GraphBuilder {
 
   private async parseFilesSequential(
     files: string[],
+    parsed: Map<string, ParsedFile>,
     showProgress: boolean = true,
     onProgress?: (progress: BuildProgress) => void,
   ): Promise<void> {
@@ -1259,14 +1275,7 @@ export class GraphBuilder {
           spinner.text = `Parsing: ${shortPath}`;
         }
         
-        const parsed = Parser.parseFile(file);
-        this.parsedFiles.set(file, parsed);
-        this.addFileAndSymbols(file, parsed);
-        this.fileHashMap.set(file, {
-          hash: parsed.hash,
-          language: parsed.language,
-          size: fs.statSync(file).size
-        });
+        parsed.set(file, Parser.parseFile(file));
         
         const fileTime = Date.now() - fileStartTime;
         if (fileTime > 5000) { // Track files that take more than 5 seconds
@@ -1326,6 +1335,7 @@ export class GraphBuilder {
 
   private async parseFilesParallel(
     files: string[],
+    parsed: Map<string, ParsedFile>,
     onProgress?: (progress: BuildProgress) => void,
   ): Promise<void> {
     const ora = (await import('ora')).default;
@@ -1357,14 +1367,8 @@ export class GraphBuilder {
     });
     
     // Process results
-    for (const [filePath, parsed] of results) {
-      this.parsedFiles.set(filePath, parsed);
-      this.addFileAndSymbols(filePath, parsed);
-      this.fileHashMap.set(filePath, {
-        hash: parsed.hash,
-        language: parsed.language,
-        size: fs.statSync(filePath).size
-      });
+    for (const [filePath, result] of results) {
+      parsed.set(filePath, result);
     }
     
     const totalTime = Math.round((Date.now() - startTime) / 1000);

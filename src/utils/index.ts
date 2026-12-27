@@ -24,7 +24,7 @@ export {
   getHomeDir
 } from './paths.js';
 export { detectLanguage } from './languages.js';
-export { stableHash, stableId } from './hash.js';
+export { hashFile, stableHash, stableId } from './hash.js';
 export { scanSourceFiles } from './repository.js';
 export {
   loadEnv,
@@ -34,3 +34,4 @@ export {
   hasApiKey,
   getAvailableProviders
 } from './env.js';
+export { readSource } from './source.js';

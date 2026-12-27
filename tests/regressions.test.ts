@@ -83,9 +83,11 @@ describe('Regressions', () => {
     expect(stats.get(file)?.changeCount).toBe(1);
   });
 
-  it('honours directory globs and never picks up secrets or lockfiles', () => {
+  it('honours directory globs and skips secrets, lockfiles, binaries and huge files', () => {
     ['src/a.ts', 'src/deep/b.ts', 'lib/c.ts', '.env', '.env.local', '.env.example', 'server.pem', 'id_rsa', 'package-lock.json']
       .forEach((name) => write(name, ''));
+    fs.writeFileSync(path.join(dir, 'data.db'), Buffer.from([83, 81, 76, 0, 1, 2]));
+    fs.writeFileSync(path.join(dir, 'bundle.js'), 'x'.repeat(3 * 1024 * 1024));
     const scan = (include: string[], exclude: string[]) =>
       scanSourceFiles(dir, include, exclude).map((file) => path.relative(dir, file)).sort();
     expect(scan(['src/**'], [])).toEqual(['src/a.ts', 'src/deep/b.ts']);

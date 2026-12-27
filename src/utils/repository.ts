@@ -14,6 +14,25 @@ const SECRET_FILE = /^(\.env(?!\.(example|sample|template)$)(\..+)?|\.npmrc|\.ne
 // Generated, huge, and not code anyone navigates.
 const LOCK_FILE = /^(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|poetry\.lock|uv\.lock|Cargo\.lock|composer\.lock|Gemfile\.lock|go\.sum)$/;
 
+// Larger files are generated or data; no one writes 2 MB of source by hand.
+const MAX_SOURCE_BYTES = 2 * 1024 * 1024;
+
+/** False for binaries (a NUL byte near the start, as git decides it) and oversized files. */
+function isReadableSource(filePath: string): boolean {
+  if (filePath.toLowerCase().endsWith('.pdf')) return true; // read by its own parser, with its own limit
+  let handle: number | undefined;
+  try {
+    handle = fs.openSync(filePath, 'r');
+    if (fs.fstatSync(handle).size > MAX_SOURCE_BYTES) return false;
+    const start = Buffer.alloc(8000);
+    return !start.subarray(0, fs.readSync(handle, start)).includes(0);
+  } catch {
+    return false;
+  } finally {
+    if (handle !== undefined) fs.closeSync(handle);
+  }
+}
+
 function matchesPattern(relativePath: string, patterns: string[]): boolean {
   const normalizedPath = normalizePattern(relativePath);
   return patterns.some(pattern => {
@@ -67,7 +86,7 @@ export function scanSourceFiles(
       }
 
       const included = include.length === 0 || matchesPattern(relativePath, include);
-      if (isSupportedSourceFile(fullPath) && included) {
+      if (included && entry.isFile() && isSupportedSourceFile(fullPath) && isReadableSource(fullPath)) {
         files.push(fullPath);
       }
     }

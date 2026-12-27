@@ -1,5 +1,7 @@
 import { indexCommand } from './index.js';
+import path from 'path';
 import { logger } from '../../utils/index.js';
+import { ParsedFile } from '../../types/models.js';
 
 export interface WatchCommandOptions {
   debounceMs?: number;
@@ -13,12 +15,14 @@ export async function watchCommand(
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
   let indexLock = false;
   const pendingFiles = new Set<string>();
+  const parseCache = new Map<string, ParsedFile>();
 
   // Dynamic import to avoid startup cost
   const chokidar = await import('chokidar');
 
   const watcher = chokidar.watch(projectRoot, {
-    ignored: /(node_modules|\.git|dist|\.codebrain)/,
+    // Whole folder names below the project, so "distributed/" or ".github/" are still watched.
+    ignored: (file: string) => /(^|[\\/])(node_modules|\.git|dist|\.codebrain)([\\/]|$)/.test(path.relative(projectRoot, file)),
     persistent: true,
     ignoreInitial: true,
   });
@@ -33,7 +37,7 @@ export async function watchCommand(
 
     try {
       // Links between files need every file's symbols, so a partial re-index would drop them.
-      await indexCommand(projectRoot);
+      await indexCommand(projectRoot, { parseCache });
       logger.success(`Re-indexed ${filesToIndex.length} changed file(s)`);
       
       // Broadcast graph update via WebSocket if server is running
