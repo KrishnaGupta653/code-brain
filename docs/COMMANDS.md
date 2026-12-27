@@ -194,7 +194,6 @@ code-brain export [options]
 - `--focus <module>` - Focus on specific module or symbol
 - `--max-tokens <number>` - Maximum tokens for AI export
 - `--top <number>` - Export only the top N most important nodes
-- `--model <model>` - Target AI model (gpt-4, claude-3-opus, gemini-1.5-pro, etc.)
 - `--full` - Export all nodes and edges without filtering (⚠️ large output)
 - `-o, --output <file>` - Custom output filename (overrides default)
 - `--stdout` - Print to stdout instead of saving to file
@@ -225,7 +224,7 @@ code-brain export --format json --full -o full-graph.json
 
 # Focused export
 code-brain export --format ai --focus src/parser -o parser-context.json
-code-brain export --format ai --focus MyClass --model gpt-4
+code-brain export --format ai --focus MyClass
 
 # Absolute path
 code-brain export --format json -o /path/to/output/export.json

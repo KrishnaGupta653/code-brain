@@ -21,4 +21,28 @@ describe('QueryEngine', () => {
   it('finds a path between two symbols by name', () => {
     expect(chain(4, false).findPath('f0', 'f3')?.map((node) => node.name)).toEqual(['f0', 'f1', 'f2', 'f3']);
   });
+
+  it('treats a folder as all the files under it', () => {
+    const graph = new GraphModel();
+    const add = (id: string, type: 'file' | 'function' | 'module', name: string, file: string) =>
+      graph.addNode(createGraphNode(id, type, name, { file: `/x/${file}`, startLine: 1, endLine: 1, startCol: 1, endCol: 1 }, type === 'file' ? `/x/${file}` : `${file}#${name}`));
+    add('f1', 'file', 'src/auth/login.ts', 'src/auth/login.ts');
+    add('f2', 'file', 'src/auth/deep/token.ts', 'src/auth/deep/token.ts');
+    add('f3', 'file', 'src/authors.ts', 'src/authors.ts');
+    add('s1', 'function', 'login', 'src/auth/login.ts');
+    add('s3', 'function', 'authors', 'src/authors.ts');
+    add('m1', 'module', 'src/auth', 'src/authors.ts');
+    graph.addEdge(createGraphEdge('e1', 'DEFINES', 'f1', 's1', true));
+    graph.addEdge(createGraphEdge('e2', 'CALLS', 's3', 's1', true));
+    const engine = new QueryEngine(graph, undefined, '/x');
+
+    for (const folder of ['src/auth', 'src/auth/', './src/auth', '/x/src/auth']) {
+      const result = engine.findFolder(folder);
+      expect(result?.nodes.map((node) => node.id).sort()).toEqual(['f1', 'f2', 's1']);
+      expect(result?.edges.map((edge) => edge.id)).toEqual(['e1']);
+    }
+    expect(engine.findFolder('src/auth/login.ts')).toBeNull();
+    expect(engine.findFolder('src/aut')).toBeNull();
+    expect(engine.findFolder('login')).toBeNull();
+  });
 });

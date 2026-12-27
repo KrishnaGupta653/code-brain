@@ -1,3 +1,4 @@
+import fs from 'fs';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
@@ -22,7 +23,6 @@ const GetGraphExportSchema = z.object({
   project_path: z.string().min(1, 'Project path is required').default(() => process.cwd()),
   focus: z.string().optional(),
   max_tokens: z.number().int().positive().optional().default(100000),
-  model: z.string().optional().default('gpt-4'),
 });
 
 const GetGraphExportCBv2Schema = z.object({
@@ -67,11 +67,17 @@ const SemanticSearchSchema = z.object({
   hybrid: z.boolean().optional().default(true),
 });
 
+/** Changes when a file is replaced, even by one with the same path; null when it is missing. */
+function fileIdentity(file: string): string | null {
+  const stat = fs.statSync(file, { throwIfNoEntry: false });
+  return stat ? `${file}:${stat.dev}:${stat.ino}` : null;
+}
+
 const answer = (text: string) => ({ content: [{ type: 'text' as const, text }] });
 
 export class CodeBrainMCPServer {
   private server: Server;
-  private storageCache: Map<string, SQLiteStorage> = new Map();
+  private storageCache: Map<string, { storage: SQLiteStorage; file: string | null }> = new Map();
   private graphCache: Map<string, { graph: any; loadedAt: number }> = new Map();
   private readonly GRAPH_CACHE_TTL = 30_000; // 30 seconds
 
@@ -107,15 +113,11 @@ export class CodeBrainMCPServer {
               },
               focus: {
                 type: 'string',
-                description: 'Optional focus path to limit export scope',
+                description: 'Folder, file or symbol to limit the export to',
               },
               max_tokens: {
                 type: 'number',
                 description: 'Maximum tokens for the export (default: 100000)',
-              },
-              model: {
-                type: 'string',
-                description: 'AI model name for token budget (e.g., gpt-4, claude-opus)',
               },
             },
             required: [],
@@ -133,7 +135,7 @@ export class CodeBrainMCPServer {
               },
               focus: {
                 type: 'string',
-                description: 'Optional focus path to limit export scope',
+                description: 'Folder, file or symbol to limit the export to',
               },
               max_tokens: {
                 type: 'number',
@@ -289,7 +291,7 @@ export class CodeBrainMCPServer {
               not_edge_direction: { type: 'string', enum: ['incoming', 'outgoing'], description: 'Direction for not_edge_type filter' },
               min_importance: { type: 'number', description: 'Minimum importance score (0-1)' },
               name_pattern: { type: 'string', description: 'Regex pattern for node name' },
-              namespace: { type: 'string', description: 'Namespace/directory glob pattern' },
+              namespace: { type: 'string', description: 'Folder, file or glob relative to the project root, e.g. src/api or src/**/*.ts' },
               is_dead: { type: 'boolean', description: 'Filter dead code nodes' },
               is_bridge: { type: 'boolean', description: 'Filter architectural bridge nodes' },
               limit: { type: 'number', description: 'Max results (default 20)' },
@@ -384,18 +386,17 @@ export class CodeBrainMCPServer {
   private async initStorage(projectPath: string): Promise<SQLiteStorage> {
     const normalizedProjectPath = normalizeProjectRoot(projectPath);
 
-    // Check cache first
+    const dbPath = getDbPath(normalizedProjectPath);
+
+    // `clean` deletes the database, but an open handle keeps reading the deleted file.
     const cached = this.storageCache.get(normalizedProjectPath);
     if (cached) {
-      return cached;
+      if (cached.file !== null && cached.file === fileIdentity(dbPath)) return cached.storage;
+      this.invalidateCache(normalizedProjectPath);
     }
 
-    // Create new storage instance
-    const dbPath = getDbPath(normalizedProjectPath);
     const storage = new SQLiteStorage(dbPath);
-    
-    // Cache it
-    this.storageCache.set(normalizedProjectPath, storage);
+    this.storageCache.set(normalizedProjectPath, { storage, file: fileIdentity(dbPath) });
     
     return storage;
   }
@@ -426,9 +427,10 @@ export class CodeBrainMCPServer {
     return graph;
   }
 
-  // Invalidate cache when graph is updated
+  // Drop everything read from a database that is gone
   private invalidateCache(projectPath: string): void {
     const normalizedProjectPath = normalizeProjectRoot(projectPath);
+    this.storageCache.get(normalizedProjectPath)?.storage.close();
     this.storageCache.delete(normalizedProjectPath);
     for (const key of this.graphCache.keys()) {
       if (key.startsWith(normalizedProjectPath + ':')) {
@@ -455,8 +457,11 @@ export class CodeBrainMCPServer {
     // Get all nodes or focus on specific path
     let queryResult: QueryResult;
     if (input.focus) {
-      const focusNodes = queryEngine.findByName(input.focus);
-      if (focusNodes.length > 0) {
+      const folder = queryEngine.findFolder(input.focus);
+      const focusNodes = folder ? [] : queryEngine.findByName(input.focus);
+      if (folder) {
+        queryResult = folder;
+      } else if (focusNodes.length > 0) {
         queryResult = queryEngine.findRelated(focusNodes[0].id, 2, 1000);
       } else {
         queryResult = { nodes: [], edges: [], truncated: false };
@@ -470,8 +475,6 @@ export class CodeBrainMCPServer {
       input.focus,
       undefined,
       input.max_tokens,
-      undefined,
-      input.model,
     );
 
     return {
@@ -501,8 +504,11 @@ export class CodeBrainMCPServer {
     // Get all nodes or focus on specific path
     let queryResult: QueryResult;
     if (input.focus) {
-      const focusNodes = queryEngine.findByName(input.focus);
-      if (focusNodes.length > 0) {
+      const folder = queryEngine.findFolder(input.focus);
+      const focusNodes = folder ? [] : queryEngine.findByName(input.focus);
+      if (folder) {
+        queryResult = folder;
+      } else if (focusNodes.length > 0) {
         queryResult = queryEngine.findRelated(focusNodes[0].id, 2, 1000);
       } else {
         queryResult = { nodes: [], edges: [], truncated: false };
@@ -513,7 +519,6 @@ export class CodeBrainMCPServer {
 
     const result = exporter.exportCBv2(
       queryResult,
-      input.focus,
       input.max_tokens,
     );
 
@@ -686,6 +691,7 @@ export class CodeBrainMCPServer {
         types: input.node_types as any,
         namePattern: input.name_pattern ? new RegExp(input.name_pattern, 'i') : undefined,
         minImportance: input.min_importance,
+        namespace: input.namespace,
       },
       edgePattern: input.has_edge_type ? {
         type: input.has_edge_type as any,

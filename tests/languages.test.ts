@@ -222,4 +222,21 @@ describe('Cross-file links by language', () => {
       expect(links(graph, 'CALLS')).toEqual(['src/com/acme/App.java#App.main -> src/com/acme/Util.java#Util.twice']);
     });
   });
+
+  it('fits CBv2 exports in the token budget, most important first, and says they were cut', async () => {
+    const files: Record<string, string> = {};
+    for (let i = 0; i < 40; i++) files[`pkg/mod${i}.py`] = `from .core import used_everywhere\n\ndef work${i}():\n    used_everywhere()\n`;
+    files['pkg/core.py'] = 'def used_everywhere():\n    pass\n';
+    const graph = await build(files);
+    const project = { name: 'x', root: dir, language: 'python', fileCount: 41, symbolCount: 41, edgeCount: 1, createdAt: 0, updatedAt: 0 };
+    const all = { nodes: graph.getNodes(), edges: graph.getEdges(), truncated: false };
+    const cut = new ExportEngine(graph, project, dir).exportCBv2(all, 2000);
+    expect(JSON.stringify(cut).length / 4).toBeLessThanOrEqual(2000);
+    expect(cut.n.filter((node) => node[1] !== 1 && node[1] !== 0)[0][2]).toBe('used_everywhere');
+    expect(cut.truncated).toBe(true);
+
+    const whole = new ExportEngine(graph, project, dir).exportCBv2(all, 1_000_000);
+    expect(whole.n).toHaveLength(all.nodes.length);
+    expect(whole).not.toHaveProperty('truncated');
+  });
 });
