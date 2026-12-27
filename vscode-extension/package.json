@@ -111,10 +111,15 @@
   },
   "devDependencies": {
     "@types/node": "^20.10.6",
-    "@types/vscode": "^1.85.0",
-    "@vscode/vsce": "^2.22.0",
-    "esbuild": "^0.19.11",
+    "@types/vscode": "~1.85.0",
+    "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.28.2",
     "typescript": "^5.3.3"
+  },
+  "overrides": {
+    "@vscode/vsce": {
+      "minimatch": "^11.0.8"
+    }
   },
   "repository": {
     "type": "git",
