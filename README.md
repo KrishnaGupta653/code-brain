@@ -19,7 +19,7 @@
 
 ## Quick Start
 
-Needs Node 18+ and git. Run once, from this folder:
+Needs Node 22.12+ and git. Run once, from this folder:
 
 ```bash
 npm install

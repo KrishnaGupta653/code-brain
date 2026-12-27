@@ -58,7 +58,7 @@ Code-brain is a multi-language codebase intelligence system that:
 
 ### Prerequisites
 
-- **Node.js** 18.0.0 or higher
+- **Node.js** 22.12 or higher
 - **Python 3.8+** (optional, for analytics)
 - **Git** (optional, for git integration)
 
@@ -1198,7 +1198,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v2
         with:
-          node-version: '18'
+          node-version: '22'
       
       - name: Install code-brain
         run: npm install -g code-brain

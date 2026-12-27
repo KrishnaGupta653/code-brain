@@ -3,7 +3,7 @@
 ## Development Setup
 
 ### Prerequisites
-- Node.js v18+
+- Node.js v22.12+
 - npm v9+
 - Python 3.8+
 - Git
@@ -90,7 +90,7 @@ npm publish
 ### Docker Deployment
 
 ```dockerfile
-FROM node:18-alpine
+FROM node:22-alpine
 
 WORKDIR /app
 
@@ -134,7 +134,7 @@ jobs:
       - uses: actions/checkout@v3
       - uses: actions/setup-node@v3
         with:
-          node-version: '18'
+          node-version: '22'
       - uses: actions/setup-python@v4
         with:
           python-version: '3.10'
