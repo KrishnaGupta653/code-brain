@@ -50,6 +50,9 @@
 - `chat` could drop words from the streamed answer
 - `chat` found no code for most questions unless embeddings were set up, because every word had to match
 - `query --type path` never found a path
+- Opening a GitHub repository whose default branch is `master` failed, and search found nothing in a repository opened that way
+- The first group of the graph could not be opened from the API (`community=0`)
+- A malformed request got an HTML error page that could show local file paths, and unknown `/api` addresses got the UI page. Both now answer with a JSON error
 - `--focus <folder>` exported nothing, in the CLI, the MCP server and the UI
 - The `cbv2` export left out functions and classes. It now keeps the most used code and says when it was cut
 - Public methods in Rust, Java and C# were treated as unused, C# return types were always `void`, and `Main` was not an entry point. `find_dead_exports` no longer lists methods, which are not exported by themselves
