@@ -614,10 +614,12 @@ export class APIBuilder {
     // Count linked handlers
     const implementsEdges = this.graph.getEdgesByType('IMPLEMENTS');
     const resolvesEdges = this.graph.getEdgesByType('RESOLVES');
-    const linkedHandlers = implementsEdges.length + resolvesEdges.length;
+    // Classes implementing an interface have IMPLEMENTS edges too, so look at what is implemented.
+    const implemented = new Set([...implementsEdges, ...resolvesEdges].map(e => e.to));
+    const apiNodes = [...endpointNodes, ...operationNodes];
+    const linkedHandlers = apiNodes.filter(n => implemented.has(n.id)).length;
     
-    const totalAPIs = endpointNodes.length + operationNodes.length;
-    const coverage = totalAPIs > 0 ? (linkedHandlers / totalAPIs) * 100 : 0;
+    const coverage = apiNodes.length > 0 ? (linkedHandlers / apiNodes.length) * 100 : 0;
     
     return {
       totalSchemas: schemaNodes.length,

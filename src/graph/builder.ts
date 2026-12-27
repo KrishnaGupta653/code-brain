@@ -28,6 +28,7 @@ export class GraphBuilder {
   private fileHashMap: Map<string, { hash: string; language: string; size: number }> = new Map();
   private projectId = "";
   private projectRoot = "";
+  private exclude: string[] = [];
 
   /** Pass the same cache to later builds to skip parsing files that have not changed. */
   constructor(private parseCache?: Map<string, ParsedFile>) {}
@@ -44,6 +45,7 @@ export class GraphBuilder {
     this.index = new SymbolIndex();
     this.fileHashMap.clear();
     this.projectRoot = root;
+    this.exclude = exclude;
     this.projectId = stableId("project", root);
 
     logger.info(`Building graph from: ${root}`);
@@ -329,14 +331,14 @@ export class GraphBuilder {
   /**
    * Add documentation files to the graph
    */
-  async addDocumentation(includePatterns?: string[]): Promise<void> {
-    await addDocumentation(this.graph, this.projectRoot, includePatterns);
+  async addDocumentation(): Promise<void> {
+    await addDocumentation(this.graph, this.projectRoot, this.exclude);
   }
 
   /**
    * Add API schemas to the graph
    */
-  async addAPISchemas(includePatterns?: string[]): Promise<void> {
-    await addAPISchemas(this.graph, this.projectRoot, includePatterns);
+  async addAPISchemas(): Promise<void> {
+    await addAPISchemas(this.graph, this.projectRoot, this.exclude);
   }
 }
