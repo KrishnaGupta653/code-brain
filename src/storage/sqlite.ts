@@ -189,7 +189,7 @@ export class SQLiteStorage {
   private db!: Database.Database;
   private sqliteVecAvailable = false;
 
-  constructor(private dbPath: string) {
+  constructor(dbPath: string) {
     const dir = path.dirname(dbPath);
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
@@ -292,7 +292,7 @@ export class SQLiteStorage {
       sqliteVec.load(this.db);
       this.sqliteVecAvailable = true;
       logger.info('✓ sqlite-vec extension loaded successfully');
-    } catch (err) {
+    } catch {
       logger.warn('sqlite-vec not available, falling back to full-scan vector search');
       this.sqliteVecAvailable = false;
     }

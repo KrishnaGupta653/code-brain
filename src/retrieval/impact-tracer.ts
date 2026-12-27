@@ -10,7 +10,7 @@
  */
 
 import { GraphModel } from '../graph/model.js';
-import { GraphNode, GraphEdge } from '../types/models.js';
+import { GraphNode } from '../types/models.js';
 import { logger } from '../utils/index.js';
 
 export interface ImpactAnalysis {

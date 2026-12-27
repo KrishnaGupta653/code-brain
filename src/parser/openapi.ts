@@ -8,7 +8,6 @@ import fs from 'fs';
 import path from 'path';
 import { createHash } from 'crypto';
 import YAML from 'yaml';
-import { logger } from '../utils/logger.js';
 
 export interface ParsedOpenAPI {
   path: string;
@@ -220,7 +219,6 @@ export class OpenAPIParser {
       for (const method of methods) {
         if (pathItem[method]) {
           const operation = this.extractOperation(
-            pathPattern,
             method.toUpperCase() as any,
             pathItem[method],
             pathStartLine,
@@ -245,7 +243,6 @@ export class OpenAPIParser {
    * Extract a single operation
    */
   private static extractOperation(
-    pathPattern: string,
     method: ParsedOperation['method'],
     operation: any,
     pathStartLine: number,

@@ -9,7 +9,7 @@ import {
   SourceSpan,
 } from '../types/models.js';
 import { addTreeFacts, parseSource } from './tree-facts.js';
-import { detectLanguage, logger, ParserError } from '../utils/index.js';
+import { logger, ParserError } from '../utils/index.js';
 import { FallbackParser } from './fallback.js';
 
 type NodeKind = 'class' | 'function' | 'method' | 'variable' | 'constant' | 'interface' | 'enum' | 'type';
@@ -55,7 +55,7 @@ export class GenericTreeSitterParser {
       try {
         const parser = this.getParser(config.treeSitterLanguage);
         tree = parseSource(parser, content);
-      } catch (error) {
+      } catch {
         logger.debug(`Tree-sitter setup failed, using fallback: ${filePath}`);
         return FallbackParser.parseFile(filePath);
       }
@@ -86,7 +86,7 @@ export class GenericTreeSitterParser {
         isTestFile: this.isTestFile(filePath, config),
         isConfigFile: Boolean(config.configFilePattern?.test(filePath)),
       }, root);
-    } catch (error) {
+    } catch {
       logger.debug(`Tree-sitter parse failed, using fallback: ${filePath}`);
       try {
         return FallbackParser.parseFile(filePath);

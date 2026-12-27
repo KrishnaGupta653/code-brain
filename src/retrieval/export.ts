@@ -424,8 +424,6 @@ export class ExportEngine {
 
     // Build summary for each directory
     for (const [dir, files] of filesByDir) {
-      const fileIds = new Set(files.map(f => f.id));
-      
       // Find all symbols in these files
       const symbols = queryResult.nodes.filter(n => {
         const filePath = n.metadata?.filePath as string || n.location?.file || '';
@@ -533,7 +531,6 @@ export class ExportEngine {
 
     // Level 1: Project overview
     const unresolvedCalls = queryResult.edges.filter(e => e.type === 'CALLS_UNRESOLVED').length;
-    const totalCalls = queryResult.edges.filter(e => e.type === 'CALLS' || e.type === 'CALLS_UNRESOLVED').length;
     
     const projectOverview: ProjectMetadata = {
       ...this.projectMetadata,
@@ -761,7 +758,6 @@ export class ExportEngine {
     queryResult: QueryResult,
     maxTokens: number,
     analyticsResult?: AnalyticsResult,
-    moduleSummaries?: Map<string, ModuleSummary>,
   ): QueryResult {
     // Reserve 20% for metadata and structure, apply safety margin
     const SAFETY = 0.85;

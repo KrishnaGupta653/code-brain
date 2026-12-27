@@ -1,11 +1,10 @@
-import { ProvenanceRecord, SourceSpan, NodeType } from '../types/models.js';
+import { ProvenanceRecord, SourceSpan } from '../types/models.js';
 
 export class ProvenanceTracker {
   private records: Map<string, ProvenanceRecord> = new Map();
 
   trackParsing(
     nodeId: string,
-    type: NodeType,
     sourceLocations: SourceSpan[],
     confidence: number = 1.0
   ): ProvenanceRecord {

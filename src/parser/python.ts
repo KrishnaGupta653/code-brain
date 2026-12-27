@@ -67,10 +67,10 @@ export class PythonParser {
       const entryPoints = new Set<string>();
 
       // Extract imports
-      this.extractImports(filePath, root, content, imports);
+      this.extractImports(filePath, root, imports);
 
       // Extract top-level definitions
-      this.extractDefinitions(filePath, root, content, symbols, exports, entryPoints);
+      this.extractDefinitions(filePath, root, symbols, exports, entryPoints);
 
       // tree-sitter recovers from syntax errors, so only give up when nothing was found.
       if (root.hasError && symbols.length === 0) {
@@ -97,7 +97,6 @@ export class PythonParser {
   private static extractImports(
     filePath: string,
     root: Parser.SyntaxNode,
-    content: string,
     imports: ParsedImport[]
   ): void {
     const importNodes = root.children.filter(n => 
@@ -114,7 +113,7 @@ export class PythonParser {
             : nameNode.text;
           imports.push({
             module,
-            location: this.nodeToSpan(filePath, importNode, content),
+            location: this.nodeToSpan(filePath, importNode),
             bindings: [],
           });
         }
@@ -124,7 +123,7 @@ export class PythonParser {
         const module = moduleNode?.text || '';
         imports.push({
           module,
-          location: this.nodeToSpan(filePath, importNode, content),
+          location: this.nodeToSpan(filePath, importNode),
           bindings: [],
         });
       }
@@ -134,7 +133,6 @@ export class PythonParser {
   private static extractDefinitions(
     filePath: string,
     root: Parser.SyntaxNode,
-    content: string,
     symbols: ParsedSymbol[],
     exports: ParsedExport[],
     entryPoints: Set<string>
@@ -142,11 +140,11 @@ export class PythonParser {
     for (const child of root.children) {
       const node = this.undecorated(child);
       if (node.type === 'function_definition') {
-        this.extractFunction(filePath, node, content, symbols, exports, entryPoints);
+        this.extractFunction(filePath, node, symbols, exports, entryPoints);
       } else if (node.type === 'class_definition') {
-        this.extractClass(filePath, node, content, symbols, exports);
+        this.extractClass(filePath, node, symbols, exports);
       } else if (node.type === 'expression_statement' || node.type === 'assignment') {
-        this.extractVariable(filePath, node, content, symbols);
+        this.extractVariable(filePath, node, symbols);
       }
     }
   }
@@ -154,7 +152,6 @@ export class PythonParser {
   private static extractFunction(
     filePath: string,
     node: Parser.SyntaxNode,
-    content: string,
     symbols: ParsedSymbol[],
     exports: ParsedExport[],
     entryPoints: Set<string>
@@ -173,7 +170,7 @@ export class PythonParser {
     symbols.push({
       name,
       type: 'function',
-      location: this.nodeToSpan(filePath, node, content),
+      location: this.nodeToSpan(filePath, node),
       isExported: !isPrivate,
       params,
       returnType,
@@ -192,7 +189,7 @@ export class PythonParser {
       exports.push({
         name,
         exportedName: name,
-        location: this.nodeToSpan(filePath, node, content),
+        location: this.nodeToSpan(filePath, node),
         kind: 'named',
       });
     }
@@ -206,7 +203,6 @@ export class PythonParser {
   private static extractClass(
     filePath: string,
     node: Parser.SyntaxNode,
-    content: string,
     symbols: ParsedSymbol[],
     exports: ParsedExport[]
   ): void {
@@ -220,7 +216,7 @@ export class PythonParser {
     symbols.push({
       name,
       type: 'class',
-      location: this.nodeToSpan(filePath, node, content),
+      location: this.nodeToSpan(filePath, node),
       isExported: !isPrivate,
       metadata: {
         decorators,
@@ -231,7 +227,7 @@ export class PythonParser {
       exports.push({
         name,
         exportedName: name,
-        location: this.nodeToSpan(filePath, node, content),
+        location: this.nodeToSpan(filePath, node),
         kind: 'named',
       });
     }
@@ -239,14 +235,13 @@ export class PythonParser {
     // Extract methods
     const bodyNode = node.childForFieldName('body');
     if (bodyNode) {
-      this.extractMethods(filePath, bodyNode, content, symbols, name);
+      this.extractMethods(filePath, bodyNode, symbols, name);
     }
   }
 
   private static extractMethods(
     filePath: string,
     bodyNode: Parser.SyntaxNode,
-    content: string,
     symbols: ParsedSymbol[],
     className: string
   ): void {
@@ -265,7 +260,7 @@ export class PythonParser {
       symbols.push({
         name,
         type: 'method',
-        location: this.nodeToSpan(filePath, methodNode, content),
+        location: this.nodeToSpan(filePath, methodNode),
         isExported: false,
         params,
         returnType,
@@ -283,7 +278,6 @@ export class PythonParser {
   private static extractVariable(
     filePath: string,
     node: Parser.SyntaxNode,
-    content: string,
     symbols: ParsedSymbol[]
   ): void {
     const assignmentNode = node.type === 'assignment' ? node : node.children.find(c => c.type === 'assignment');
@@ -298,7 +292,7 @@ export class PythonParser {
     symbols.push({
       name,
       type: 'variable',
-      location: this.nodeToSpan(filePath, node, content),
+      location: this.nodeToSpan(filePath, node),
       isExported: !name.startsWith('_'),
       metadata: {},
     });
@@ -397,7 +391,7 @@ export class PythonParser {
     return 'unknown';
   }
 
-  private static nodeToSpan(filePath: string, node: Parser.SyntaxNode, content: string): SourceSpan {
+  private static nodeToSpan(filePath: string, node: Parser.SyntaxNode): SourceSpan {
     return {
       file: filePath,
       startLine: node.startPosition.row + 1,

@@ -51,7 +51,7 @@ export class CSharpParser {
         if (nameNode) {
           imports.push({
             module: nameNode.text,
-            location: this.nodeToSpan(filePath, usingNode, content),
+            location: this.nodeToSpan(filePath, usingNode),
             bindings: [],
           });
         }
@@ -68,7 +68,7 @@ export class CSharpParser {
       }
 
       // Extract classes, interfaces, structs, enums
-      this.extractTypes(root, filePath, content, symbols, exports, entryPoints, namespaceName);
+      this.extractTypes(root, filePath, symbols, exports, entryPoints, namespaceName);
 
       // tree-sitter recovers from syntax errors, so only give up when nothing was found.
       if (root.hasError && symbols.length === 0) {
@@ -95,7 +95,6 @@ export class CSharpParser {
   private static extractTypes(
     root: Parser.SyntaxNode,
     filePath: string,
-    content: string,
     symbols: ParsedSymbol[],
     exports: ParsedExport[],
     entryPoints: Set<string>,
@@ -120,7 +119,7 @@ export class CSharpParser {
       symbols.push({
         name,
         type: nodeType,
-        location: this.nodeToSpan(filePath, typeNode, content),
+        location: this.nodeToSpan(filePath, typeNode),
         isExported: isPublic,
         metadata: {
           modifiers,
@@ -133,7 +132,7 @@ export class CSharpParser {
         exports.push({
           name,
           exportedName: name,
-          location: this.nodeToSpan(filePath, typeNode, content),
+          location: this.nodeToSpan(filePath, typeNode),
           kind: 'named',
         });
       }
@@ -141,7 +140,7 @@ export class CSharpParser {
       // Extract methods
       const bodyNode = typeNode.childForFieldName('body');
       if (bodyNode) {
-        this.extractMethods(filePath, bodyNode, content, symbols, entryPoints, name);
+        this.extractMethods(filePath, bodyNode, symbols, entryPoints, name);
       }
     }
   }
@@ -149,7 +148,6 @@ export class CSharpParser {
   private static extractMethods(
     filePath: string,
     bodyNode: Parser.SyntaxNode,
-    content: string,
     symbols: ParsedSymbol[],
     entryPoints: Set<string>,
     className: string
@@ -183,7 +181,7 @@ export class CSharpParser {
       symbols.push({
         name,
         type: 'method',
-        location: this.nodeToSpan(filePath, methodNode, content),
+        location: this.nodeToSpan(filePath, methodNode),
         isExported: false,
         params,
         returnType,
@@ -260,7 +258,7 @@ export class CSharpParser {
     return results;
   }
 
-  private static nodeToSpan(filePath: string, node: Parser.SyntaxNode, content: string): SourceSpan {
+  private static nodeToSpan(filePath: string, node: Parser.SyntaxNode): SourceSpan {
     return {
       file: filePath,
       startLine: node.startPosition.row + 1,

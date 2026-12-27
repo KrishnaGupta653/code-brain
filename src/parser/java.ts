@@ -1,6 +1,5 @@
 import fs from 'fs';
 import crypto from 'crypto';
-import path from 'path';
 import Parser from 'tree-sitter';
 import Java from 'tree-sitter-java';
 import {
@@ -61,10 +60,9 @@ export class JavaParser {
         const scopedId = importNode.childForFieldName('name');
         if (scopedId) {
           const module = scopedId.text;
-          const isStatic = importNode.text.includes('static');
           imports.push({
             module,
-            location: this.nodeToSpan(filePath, importNode, content),
+            location: this.nodeToSpan(filePath, importNode),
             bindings: [],
           });
         }
@@ -88,7 +86,7 @@ export class JavaParser {
         symbols.push({
           name,
           type: 'class',
-          location: this.nodeToSpan(filePath, typeNode, content),
+          location: this.nodeToSpan(filePath, typeNode),
           isExported: isPublic,
           metadata: {
             modifiers,
@@ -102,7 +100,7 @@ export class JavaParser {
         // Extract methods from this class
         const bodyNode = typeNode.childForFieldName('body');
         if (bodyNode) {
-          this.extractMethods(filePath, bodyNode, content, symbols, entryPoints, name);
+          this.extractMethods(filePath, bodyNode, symbols, entryPoints, name);
         }
       }
 
@@ -143,7 +141,6 @@ export class JavaParser {
   private static extractMethods(
     filePath: string,
     bodyNode: Parser.SyntaxNode,
-    content: string,
     symbols: ParsedSymbol[],
     entryPoints: Set<string>,
     className: string
@@ -176,7 +173,7 @@ export class JavaParser {
       symbols.push({
         name,
         type: methodNode.type === 'constructor_declaration' ? 'method' : 'method',
-        location: this.nodeToSpan(filePath, methodNode, content),
+        location: this.nodeToSpan(filePath, methodNode),
         isExported: false,
         params,
         returnType,
@@ -206,7 +203,7 @@ export class JavaParser {
         symbols.push({
           name,
           type: 'variable',
-          location: this.nodeToSpan(filePath, declarator, content),
+          location: this.nodeToSpan(filePath, declarator),
           isExported: false,
           metadata: {
             modifiers,
@@ -296,7 +293,7 @@ export class JavaParser {
     return 'unknown';
   }
 
-  private static nodeToSpan(filePath: string, node: Parser.SyntaxNode, content: string): SourceSpan {
+  private static nodeToSpan(filePath: string, node: Parser.SyntaxNode): SourceSpan {
     return {
       file: filePath,
       startLine: node.startPosition.row + 1,

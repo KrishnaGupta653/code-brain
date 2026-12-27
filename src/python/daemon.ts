@@ -84,7 +84,7 @@ export class PythonDaemon extends EventEmitter {
           }
           
           // Reject all pending requests
-          for (const [id, pending] of this.pendingRequests) {
+          for (const pending of this.pendingRequests.values()) {
             clearTimeout(pending.timeout);
             pending.reject(new Error('Daemon process exited'));
           }
@@ -134,7 +134,7 @@ export class PythonDaemon extends EventEmitter {
     try {
       // Try graceful shutdown first
       await this.sendRequest({ command: 'shutdown' }, 5000);
-    } catch (error) {
+    } catch {
       logger.debug('Graceful shutdown failed, killing process');
     }
 
@@ -211,7 +211,7 @@ export class PythonDaemon extends EventEmitter {
       try {
         const response = JSON.parse(line) as DaemonResponse;
         this.handleResponse(response);
-      } catch (error) {
+      } catch {
         logger.debug('Failed to parse daemon response:', line);
       }
     }
@@ -259,7 +259,7 @@ export class PythonDaemon extends EventEmitter {
     try {
       const response = await this.sendRequest({ command: 'ping' }, 5000);
       return response.status === 'ok';
-    } catch (error) {
+    } catch {
       return false;
     }
   }

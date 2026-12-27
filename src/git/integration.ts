@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { simpleGit, SimpleGit, LogResult } from 'simple-git';
+import { simpleGit, SimpleGit } from 'simple-git';
 import { logger } from '../utils/index.js';
 
 export interface GitFileStats {

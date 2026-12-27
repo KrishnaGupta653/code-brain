@@ -1,4 +1,3 @@
-import fs from 'fs';
 import path from 'path';
 import ora from 'ora';
 import { ConfigManager } from '../../config/index.js';
@@ -6,7 +5,6 @@ import { GraphBuilder } from '../../graph/index.js';
 import { GraphModel } from '../../graph/index.js';
 import { SQLiteStorage } from '../../storage/index.js';
 import { logger, getDbPath, hashFile, scanSourceFiles } from '../../utils/index.js';
-import { Parser } from '../../parser/index.js';
 import { GraphEdge, GraphNode, ParsedFile, SourceSpan } from '../../types/models.js';
 import { PythonBridge } from '../../python/bridge.js';
 import { createEmbeddingProvider, resolveApiKey } from '../../embeddings/index.js';

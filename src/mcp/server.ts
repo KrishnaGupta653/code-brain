@@ -67,16 +67,6 @@ const SemanticSearchSchema = z.object({
   hybrid: z.boolean().optional().default(true),
 });
 
-type GetGraphExportInput = z.infer<typeof GetGraphExportSchema>;
-type GetGraphExportCBv2Input = z.infer<typeof GetGraphExportCBv2Schema>;
-type SearchSymbolsInput = z.infer<typeof SearchSymbolsSchema>;
-type FindCallersInput = z.infer<typeof FindCallersSchema>;
-type FindCalleesInput = z.infer<typeof FindCalleesSchema>;
-type DetectCyclesInput = z.infer<typeof DetectCyclesSchema>;
-type FindDeadExportsInput = z.infer<typeof FindDeadExportsSchema>;
-type AnalyzeImpactInput = z.infer<typeof AnalyzeImpactSchema>;
-type SemanticSearchInput = z.infer<typeof SemanticSearchSchema>;
-
 const answer = (text: string) => ({ content: [{ type: 'text' as const, text }] });
 
 export class CodeBrainMCPServer {
@@ -84,7 +74,6 @@ export class CodeBrainMCPServer {
   private storageCache: Map<string, SQLiteStorage> = new Map();
   private graphCache: Map<string, { graph: any; loadedAt: number }> = new Map();
   private readonly GRAPH_CACHE_TTL = 30_000; // 30 seconds
-  private projectRoot: string = '';
 
   constructor() {
     this.server = new Server(
@@ -402,7 +391,6 @@ export class CodeBrainMCPServer {
     }
 
     // Create new storage instance
-    this.projectRoot = normalizedProjectPath;
     const dbPath = getDbPath(normalizedProjectPath);
     const storage = new SQLiteStorage(dbPath);
     
