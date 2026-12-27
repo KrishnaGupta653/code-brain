@@ -250,13 +250,14 @@ export class RustParser {
               const name = nameNode.text;
               const params = this.extractParameters(child);
               const returnType = this.extractReturnType(child);
-              const isPublic = this.hasVisibility(child, 'pub');
+              // Methods of a trait take the trait's visibility; `pub` is not allowed on them.
+              const isPublic = traitName !== null || this.hasVisibility(child, 'pub');
 
               symbols.push({
                 name,
                 type: 'method',
                 location: this.nodeToSpan(filePath, child),
-                isExported: false,
+                isExported: isPublic,
                 params,
                 returnType,
                 metadata: {

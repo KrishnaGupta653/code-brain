@@ -48,7 +48,7 @@ export class JavaParser {
       let packageName = '';
       const packageNode = root.children.find(n => n.type === 'package_declaration');
       if (packageNode) {
-        const scopedId = packageNode.childForFieldName('name');
+        const scopedId = packageNode.namedChildren.find(n => ['scoped_identifier', 'identifier'].includes(n.type));
         if (scopedId) {
           packageName = scopedId.text;
         }
@@ -104,9 +104,9 @@ export class JavaParser {
         }
       }
 
-      // Create exports for public classes
+      // Create exports for public classes, and for the methods `import static` can name
       for (const symbol of symbols) {
-        if (symbol.type === 'class' && symbol.isExported) {
+        if (symbol.isExported && (symbol.type === 'class' || symbol.metadata?.isStatic)) {
           exports.push({
             name: symbol.name,
             exportedName: symbol.name,
@@ -145,6 +145,7 @@ export class JavaParser {
     entryPoints: Set<string>,
     className: string
   ): void {
+    const isInterface = bodyNode.type === 'interface_body';
     const methodNodes = bodyNode.children.filter(n =>
       ['method_declaration', 'constructor_declaration'].includes(n.type)
     );
@@ -157,14 +158,15 @@ export class JavaParser {
       const modifiers = this.extractModifiers(methodNode);
       const annotations = this.extractAnnotations(methodNode);
       const isStatic = modifiers.includes('static');
-      const isPublic = modifiers.includes('public');
+      // Interface members are public unless they say otherwise.
+      const isPublic = modifiers.includes('public') || (isInterface && !modifiers.includes('private'));
       const params = this.extractParameters(methodNode);
       const returnType = this.extractReturnType(methodNode);
 
       // Check if this is a main method (entry point)
       const isMain = name === 'main' && isStatic && isPublic;
       if (isMain) {
-        entryPoints.add(`${className}.main`);
+        entryPoints.add('main');
       }
 
       // Check if this is a test method
@@ -174,7 +176,7 @@ export class JavaParser {
         name,
         type: methodNode.type === 'constructor_declaration' ? 'method' : 'method',
         location: this.nodeToSpan(filePath, methodNode),
-        isExported: false,
+        isExported: isPublic,
         params,
         returnType,
         metadata: {

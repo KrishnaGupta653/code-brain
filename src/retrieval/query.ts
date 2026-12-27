@@ -249,6 +249,9 @@ export class QueryEngine {
       .filter(node => {
         // Must be exported
         if (!node.metadata?.exported) return false;
+
+        // A method is reached through its type, never imported by itself
+        if (node.type === 'method') return false;
         
         // Exclude entry points
         if (entryPointIds.has(node.id)) return false;

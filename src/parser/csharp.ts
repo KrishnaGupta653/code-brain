@@ -152,6 +152,7 @@ export class CSharpParser {
     entryPoints: Set<string>,
     className: string
   ): void {
+    const isInterface = bodyNode.parent?.type === 'interface_declaration';
     const methodNodes = bodyNode.children.filter(n =>
       ['method_declaration', 'constructor_declaration'].includes(n.type)
     );
@@ -163,14 +164,15 @@ export class CSharpParser {
       const name = nameNode.text;
       const modifiers = this.extractModifiers(methodNode);
       const isStatic = modifiers.includes('static');
-      const isPublic = modifiers.includes('public');
+      // Interface members are public unless they say otherwise.
+      const isPublic = modifiers.includes('public') || (isInterface && !modifiers.includes('private'));
       const params = this.extractParameters(methodNode);
       const returnType = this.extractReturnType(methodNode);
 
       // Check for Main method (entry point)
       const isMain = name === 'Main' && isStatic;
       if (isMain) {
-        entryPoints.add(`${className}.Main`);
+        entryPoints.add('Main');
       }
 
       // Check for test attributes
@@ -182,7 +184,7 @@ export class CSharpParser {
         name,
         type: 'method',
         location: this.nodeToSpan(filePath, methodNode),
-        isExported: false,
+        isExported: isPublic,
         params,
         returnType,
         metadata: {
@@ -198,8 +200,8 @@ export class CSharpParser {
   private static extractModifiers(node: Parser.SyntaxNode): string[] {
     const modifiers: string[] = [];
     for (const child of node.children) {
-      if (['public', 'private', 'protected', 'internal', 'static', 'abstract', 'virtual', 'override', 'async'].includes(child.type)) {
-        modifiers.push(child.type);
+      if (child.type === 'modifier') {
+        modifiers.push(child.text);
       }
     }
     return modifiers;
@@ -238,7 +240,7 @@ export class CSharpParser {
       return 'void';
     }
     
-    const typeNode = node.childForFieldName('type');
+    const typeNode = node.childForFieldName('returns');
     return typeNode ? typeNode.text : 'void';
   }
 
