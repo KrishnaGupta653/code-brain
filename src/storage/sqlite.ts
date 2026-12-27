@@ -15,8 +15,7 @@ import {
 } from "../types/models.js";
 import { SCHEMA } from "./schema.js";
 import { logger, normalizeProjectRoot, StorageError, stableId } from "../utils/index.js";
-import { createGraphNode, createGraphEdge } from "../graph/index.js";
-import { GraphModel } from "../graph/index.js";
+import { GraphModel, createGraphNode, createGraphEdge } from "../graph/model.js";
 import { runMigrations } from "./migrations.js";
 
 interface StoredFileHash {
@@ -37,7 +36,7 @@ interface ProjectRow {
 }
 
 /** Raise this when parsing or linking changes, so `update` rebuilds graphs made by older versions. */
-const INDEX_VERSION = 2;
+const INDEX_VERSION = 3;
 
 interface NodeRow {
   id: string;

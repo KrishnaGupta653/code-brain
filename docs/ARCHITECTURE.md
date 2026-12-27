@@ -239,7 +239,6 @@ Future enhancements without breaking changes:
 - `express` - Web framework
 - `commander` - CLI parsing
 - `chalk` - Terminal colors
-- `lodash` - Utility functions
 
 ### Development
 - `typescript` - Language

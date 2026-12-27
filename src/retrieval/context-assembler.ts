@@ -7,7 +7,7 @@
  */
 
 import fs from 'fs';
-import { GraphModel } from '../graph/index.js';
+import { GraphModel } from '../graph/model.js';
 import { GraphNode, GraphEdge } from '../types/models.js';
 
 export interface ContextRequest {

@@ -80,7 +80,7 @@ Open VSCode Settings (`Cmd+,`) and search for "code-brain":
 
 2. **Start the server:**
    ```bash
-   code-brain serve
+   code-brain graph
    ```
 
 3. **Open a file in VSCode**
@@ -101,7 +101,7 @@ Open VSCode Settings (`Cmd+,`) and search for "code-brain":
 - Check file is indexed: `code-brain query "filename"`
 
 ### Server connection failed
-- Start server: `code-brain serve`
+- Start server: `code-brain graph`
 - Check URL in settings matches server port
 - Verify firewall allows localhost:3000
 

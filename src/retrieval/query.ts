@@ -1,4 +1,5 @@
-import { GraphModel } from '../graph/index.js';
+import { GraphModel } from '../graph/model.js';
+import { GraphAnalytics } from '../graph/analytics.js';
 import { GraphEdge, GraphNode, NodeType, QueryResult } from '../types/models.js';
 import { SQLiteStorage } from '../storage/index.js';
 import { logger } from '../utils/index.js';
@@ -226,71 +227,13 @@ export class QueryEngine {
   }
 
   /**
-   * Find all circular import chains using Tarjan's SCC algorithm.
+   * Find groups of files or symbols that depend on each other in a circle.
    */
   findCycles(maxCycles: number = 50): GraphNode[][] {
-    const cycles: GraphNode[][] = [];
-    const index = new Map<string, number>();
-    const lowLink = new Map<string, number>();
-    const onStack = new Set<string>();
-    const stack: string[] = [];
-    let currentIndex = 0;
-
-    const strongConnect = (nodeId: string): void => {
-      if (cycles.length >= maxCycles) return;
-
-      index.set(nodeId, currentIndex);
-      lowLink.set(nodeId, currentIndex);
-      currentIndex++;
-      stack.push(nodeId);
-      onStack.add(nodeId);
-
-      // Consider only structural edges for cycle detection
-      const structuralEdges = this.graph
-        .getOutgoingEdges(nodeId)
-        .filter(e => ['IMPORTS', 'DEPENDS_ON', 'CALLS', 'EXTENDS', 'IMPLEMENTS'].includes(e.type));
-
-      for (const edge of structuralEdges) {
-        const targetId = edge.to;
-        
-        if (!index.has(targetId)) {
-          strongConnect(targetId);
-          lowLink.set(nodeId, Math.min(lowLink.get(nodeId)!, lowLink.get(targetId)!));
-        } else if (onStack.has(targetId)) {
-          lowLink.set(nodeId, Math.min(lowLink.get(nodeId)!, index.get(targetId)!));
-        }
-      }
-
-      // If nodeId is a root node, pop the stack and generate an SCC
-      if (lowLink.get(nodeId) === index.get(nodeId)) {
-        const scc: string[] = [];
-        let w: string;
-        do {
-          w = stack.pop()!;
-          onStack.delete(w);
-          scc.push(w);
-        } while (w !== nodeId);
-
-        // Only report cycles (SCCs with more than 1 node)
-        if (scc.length > 1) {
-          const cycleNodes = scc
-            .map(id => this.graph.getNode(id))
-            .filter((n): n is GraphNode => Boolean(n));
-          if (cycleNodes.length > 1) {
-            cycles.push(cycleNodes);
-          }
-        }
-      }
-    };
-
-    // Run Tarjan's algorithm on all nodes
-    for (const node of this.graph.getNodes()) {
-      if (!index.has(node.id) && cycles.length < maxCycles) {
-        strongConnect(node.id);
-      }
-    }
-
-    return cycles;
+    return new GraphAnalytics(this.graph)
+      .tarjanSCC(['IMPORTS', 'DEPENDS_ON', 'CALLS', 'EXTENDS', 'IMPLEMENTS'])
+      .slice(0, maxCycles)
+      .map((ids) => ids.map((id) => this.graph.getNode(id)!));
   }
 
   /**

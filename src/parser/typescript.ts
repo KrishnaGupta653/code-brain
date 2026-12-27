@@ -1045,6 +1045,10 @@ export class TypeScriptParser {
     }
 
     if (ts.isPropertyAccessExpression(expression)) {
+      // `compile.call(this, schema)` runs compile
+      if (["call", "apply"].includes(expression.name.text) && ts.isIdentifier(expression.expression)) {
+        return this.normalizeCallExpression(expression.expression, sourceFile);
+      }
       return {
         name: expression.name.text,
         // `a?.b!.c()` calls the same method as `a.b.c()`

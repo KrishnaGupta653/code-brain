@@ -317,7 +317,7 @@ code-brain chat <question> [options]
 - `--model <model>` - AI model to use (default varies by provider)
 
 **Default Models:**
-- Anthropic: `claude-sonnet-4-20250514`
+- Anthropic: `claude-sonnet-5-6`
 - OpenAI: `gpt-4-turbo-preview`
 - Ollama: `llama3`
 
@@ -378,6 +378,7 @@ code-brain summarize [options]
 ```
 
 **Options:**
+- `-p, --path <path>` - Project root path
 - `--regenerate` - Regenerate all summaries (even if they exist)
 - `--stale <days>` - Regenerate summaries older than N days (default: 7)
 - `--batch-size <size>` - Number of summaries per batch (default: 50)

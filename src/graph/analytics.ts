@@ -169,7 +169,7 @@ export class GraphAnalytics {
   /**
    * Tarjan's algorithm for strongly connected components (cycles).
    */
-  tarjanSCC(): string[][] {
+  tarjanSCC(edgeTypes?: string[]): string[][] {
     const index = new Map<string, number>();
     const lowlink = new Map<string, number>();
     const onStack = new Set<string>();
@@ -185,7 +185,7 @@ export class GraphAnalytics {
         lowlink.set(v, idx++);
         stack.push(v);
         onStack.add(v);
-        work.push({ v, edges: this.graph.getOutgoingEdges(v).map(e => e.to), next: 0 });
+        work.push({ v, edges: this.graph.getOutgoingEdges(v).filter(e => !edgeTypes || edgeTypes.includes(e.type)).map(e => e.to), next: 0 });
       };
       enter(root);
       while (work.length > 0) {

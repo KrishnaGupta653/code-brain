@@ -180,17 +180,12 @@ export async function queryCommand(
           logger.error('--from and --to are required for path query');
           return;
         }
-        const pathIds = graph.findPath(options.from, options.to);
-        if (!pathIds || pathIds.length === 0) {
+        const nodes = queryEngine.findPath(options.from, options.to);
+        if (!nodes) {
           logger.info(`No path found from ${options.from} to ${options.to}`);
         } else {
-          logger.info(`Path from ${options.from} to ${options.to} (${pathIds.length} nodes):`);
-          pathIds.forEach(id => {
-            const node = graph.getNode(id);
-            if (node) {
-              console.log(`  → ${node.name} (${node.type})`);
-            }
-          });
+          logger.info(`Path from ${options.from} to ${options.to} (${nodes.length} nodes):`);
+          nodes.forEach(node => console.log(`  → ${node.name} (${node.type})`));
         }
         break;
       }

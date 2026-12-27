@@ -17,9 +17,9 @@ For 100 functions per project, spread evenly rather than picked, what does it ta
 | zod (286 files) | Who calls this function? | 82 | 366 | 68,215 |
 | | What does changing it affect? | 50 | – | 55,889 |
 | | Overview of the project | 7,359 | – | 789,299 (all of it) |
-| ajv (106 files) | Who calls this function? | 56 | 166 | 6,933 |
-| | What does changing it affect? | 171 | – | 17,782 |
-| | Overview of the project | 7,479 | – | 92,543 (all of it) |
+| ajv (106 files) | Who calls this function? | 52 | 124 | 6,298 |
+| | What does changing it affect? | 180 | – | 14,677 |
+| | Overview of the project | 7,454 | – | 92,543 (all of it) |
 | code-brain (139 files) | Who calls this function? | 53 | 88 | 8,359 |
 | | What does changing it affect? | 112 | – | 21,517 |
 | | Overview of the project | 7,417 | – | 356,109 (all of it) |
@@ -36,7 +36,7 @@ For 100 functions per project, spread evenly rather than picked, what does it ta
 What this shows, and what it doesn't:
 
 - Compared with opening files, code-brain's answers are roughly 120 to 830 times smaller.
-- Compared with raw search results they are usually shorter: for 99 of 100 functions in Zod, 96 in Ajv, 75 in this repository, 79 in the Python code and all 100 in the Go code. They also name the function each call is in, and leave out comments, strings and unrelated functions that share the name. For a quick look at a rare name, plain search is just as good.
+- Compared with raw search results they are usually shorter: for 99 of 100 functions in Zod, 95 in Ajv, 75 in this repository, 79 in the Python code and all 100 in the Go code. They also name the function each call is in, and leave out comments, strings and unrelated functions that share the name. For a quick look at a rare name, plain search is just as good.
 - "What does changing it affect?" follows callers of callers. Search has no equivalent, only repeated searches.
 - The overview is a summary of the most-used code, not a replacement for all of it. Dividing the two numbers would not be a fair compression ratio.
 
@@ -49,7 +49,7 @@ Compared with the calls the TypeScript compiler resolves in the same files:
 | Project | Calls the compiler resolves | Found by code-brain | Correct | Found of all |
 |---|---|---|---|---|
 | zod | 1,115 | 1,053 | 96% | 91% |
-| ajv | 997 | 983 | 99% | 98% |
+| ajv | 1,033 | 1,016 | 100% | 98% |
 | code-brain | 1,602 | 1,599 | 99% | 99% |
 
 "Correct" is the share of code-brain's links the compiler agrees with; "found of all" is the share of the compiler's links that code-brain has. The reference only includes functions code-brain has indexed, so real coverage is slightly lower than shown.

@@ -1,11 +1,8 @@
 import path from "path";
 import { Command } from "commander";
 import { initCommand } from "./commands/init.js";
-import { indexCommand } from "./commands/index.js";
-import { updateCommand } from "./commands/update.js";
 import { graphCommand } from "./commands/graph.js";
 import { exportCommand } from "./commands/export.js";
-import { watchCommand } from "./commands/watch.js";
 import { registerCleanCommand } from "./commands/clean.js";
 import { logger } from "../utils/index.js";
 
@@ -43,6 +40,7 @@ export function setupCLI(): Command {
     .option("--no-api", "Skip API schema ingestion")
     .action(async (options) => {
       try {
+        const { indexCommand } = await import("./commands/index.js");
         await indexCommand(options.path, { 
           gitBlame: options.gitBlame,
           includeDocs: options.docs !== false,
@@ -60,6 +58,7 @@ export function setupCLI(): Command {
     .option("-p, --path <path>", "Project root path", resolvePath, process.cwd())
     .action(async (options) => {
       try {
+        const { updateCommand } = await import("./commands/update.js");
         await updateCommand(options.path);
       } catch (error) {
         logger.error("Command failed", error);
@@ -80,6 +79,7 @@ export function setupCLI(): Command {
           process.exit(1);
         }
 
+        const { watchCommand } = await import("./commands/watch.js");
         await watchCommand(options.path, { debounceMs: intervalMs });
       } catch (error) {
         logger.error("Command failed", error);
@@ -311,6 +311,7 @@ export function setupCLI(): Command {
   program
     .command("summarize")
     .description("Generate LLM-powered summaries for modules (requires ANTHROPIC_API_KEY)")
+    .option("-p, --path <path>", "Project root path", resolvePath, process.cwd())
     .option("--regenerate", "Regenerate all summaries (even if they exist)")
     .option("--stale <days>", "Regenerate summaries older than N days", "7")
     .option("--batch-size <size>", "Number of summaries per batch", "50")
@@ -318,9 +319,7 @@ export function setupCLI(): Command {
     .action(async (options) => {
       try {
         const { summarizeCommand } = await import("./commands/summarize.js");
-        await summarizeCommand(program);
-        // Re-parse to execute the command
-        await program.parseAsync(process.argv);
+        await summarizeCommand(options.path, options);
       } catch (error) {
         logger.error("Command failed", error);
         process.exit(1);
@@ -358,7 +357,7 @@ export function setupCLI(): Command {
     .option("-p, --path <path>", "Project root path", resolvePath, process.cwd())
     .option("--json", "Output structured JSON instead of streaming text")
     .option("--provider <provider>", "AI provider: anthropic, openai, ollama (default: anthropic)")
-    .option("--model <model>", "AI model to use (default: claude-sonnet-4-20250514 for anthropic, gpt-4-turbo-preview for openai, llama3 for ollama)")
+    .option("--model <model>", "AI model to use (default: claude-sonnet-5-6 for anthropic, gpt-4-turbo-preview for openai, llama3 for ollama)")
     .action(async (question, options) => {
       try {
         const { chatCommand } = await import("./commands/chat.js");

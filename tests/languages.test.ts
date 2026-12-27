@@ -141,6 +141,13 @@ describe('Cross-file links by language', () => {
     ]);
   });
 
+  it('treats fn.call() and fn.apply() as calls to fn', async () => {
+    const graph = await build({
+      'a.ts': 'function compile(this: unknown, x: number) { return x; }\nexport class Ajv { add() { return compile.call(this, 1); } }\nexport function all(xs: number[]) { return compile.apply(null, [xs[0]]); }\n',
+    });
+    expect(links(graph, 'CALLS').sort()).toEqual(['a.ts#Ajv.add -> a.ts#compile', 'a.ts#all -> a.ts#compile']);
+  });
+
   it('leaves ambiguous calls unresolved instead of guessing', async () => {
     const graph = await build({
       'a.py': 'class A:\n    def render(self):\n        pass\n',

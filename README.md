@@ -13,7 +13,7 @@
 
 ### The Solution
 - **Structured graph:** Nodes (symbols) + Edges (relationships)
-- **Short answers:** "who calls this?" takes about 50 to 80 tokens instead of the 7,000 to 68,000 needed to read the matching files ([benchmarks](docs/BENCHMARKS.md))
+- **Short answers:** "who calls this?" takes about 50 to 80 tokens instead of the 6,000 to 68,000 needed to read the matching files ([benchmarks](docs/BENCHMARKS.md))
 - **Quick updates:** Only what changed is written, and an open UI refreshes itself
 - **AI-optimized:** Hierarchical exports with importance ranking
 
@@ -144,7 +144,7 @@ Median tokens to answer "who calls this function?", over 100 functions per proje
 | Project | code-brain | Search results | Reading the matching files |
 |---|---|---|---|
 | Zod | 82 | 366 | 68,215 |
-| Ajv | 56 | 166 | 6,933 |
+| Ajv | 52 | 124 | 6,298 |
 | Python standard library (part) | 71 | 140 | 19,951 |
 | Go `net/http` and others | 67 | 198 | 39,075 |
 

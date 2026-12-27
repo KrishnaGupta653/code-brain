@@ -9,7 +9,7 @@
  * This is a killer feature that enables safe refactoring at scale.
  */
 
-import { GraphModel } from '../graph/index.js';
+import { GraphModel } from '../graph/model.js';
 import { GraphNode, GraphEdge } from '../types/models.js';
 import { logger } from '../utils/index.js';
 

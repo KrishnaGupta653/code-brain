@@ -49,7 +49,7 @@ Highlights critical architectural points (bridge nodes) that connect major compo
 
 3. **Start the server** (optional - extension can auto-start):
    ```bash
-   code-brain serve
+   code-brain graph
    ```
 
 ## Extension Settings
@@ -96,7 +96,7 @@ Click the `code-brain` status bar item to open the graph dashboard in your brows
 ## Troubleshooting
 
 ### "code-brain server not running"
-- Run `code-brain serve` in your project directory
+- Run `code-brain graph` in your project directory
 - Or enable `codeBrain.autoStartServer` in settings
 
 ### Code lens not showing

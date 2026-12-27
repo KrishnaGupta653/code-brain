@@ -157,7 +157,7 @@ export function getChatModel(provider: 'anthropic' | 'openai' | 'ollama'): strin
 
   // Default models
   const defaults = {
-    anthropic: 'claude-sonnet-4-20250514',
+    anthropic: 'claude-sonnet-5-6',
     openai: 'gpt-4-turbo-preview',
     ollama: 'llama3',
   };

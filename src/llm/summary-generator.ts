@@ -9,6 +9,9 @@ import { AnthropicClient, SummaryRequest, SummaryResponse } from './anthropic.js
 import { logger } from '../utils/index.js';
 import { GraphNode } from '../types/models.js';
 
+/** Not 'module': those stand for packages and names outside the project. */
+const SUMMARIZED_TYPES = ['file', 'class'];
+
 export interface SummaryGeneratorConfig {
   client: AnthropicClient;
   storage: SQLiteStorage;
@@ -38,9 +41,9 @@ export class SummaryGenerator {
   async generateAllSummaries(graph: GraphModel): Promise<number> {
     const nodes = graph.getNodes();
     
-    // Filter nodes that need summaries (files, modules, classes)
+    // Filter nodes that need summaries (files and classes)
     const targetNodes = nodes.filter(node => 
-      ['file', 'module', 'class'].includes(node.type) &&
+      SUMMARIZED_TYPES.includes(node.type) &&
       !node.summary // Only generate if no summary exists
     );
 
@@ -119,7 +122,7 @@ export class SummaryGenerator {
     
     // Find nodes with stale summaries
     const staleNodes = nodes.filter(node => {
-      if (!['file', 'module', 'class'].includes(node.type)) {
+      if (!SUMMARIZED_TYPES.includes(node.type)) {
         return false;
       }
       

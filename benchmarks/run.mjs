@@ -127,9 +127,12 @@ function measureAccuracy(root) {
   for (const file of files) {
     const source = program.getSourceFile(file);
     const visit = (node) => {
-      const callee = ts.isCallExpression(node) || ts.isNewExpression(node) ? node.expression
+      let callee = ts.isCallExpression(node) || ts.isNewExpression(node) ? node.expression
         : ts.isTaggedTemplateExpression(node) ? node.tag
         : ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node) ? node.tagName : undefined;
+      // `compile.call(this, schema)` is a call to compile, unless `call` is a method of the project's own.
+      if (callee && ts.isPropertyAccessExpression(callee) && ['call', 'apply'].includes(callee.name.text)
+        && !(checker.getSymbolAtLocation(callee.name)?.declarations ?? []).some(nodeFor)) callee = callee.expression;
       if (callee) {
         let symbol = checker.getSymbolAtLocation(ts.isPropertyAccessExpression(callee) ? callee.name : callee);
         if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);

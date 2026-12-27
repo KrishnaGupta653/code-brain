@@ -616,7 +616,7 @@ async function checkServerHealth() {
     statusBarItem.backgroundColor = new vscode.ThemeColor(
       'statusBarItem.warningBackground'
     );
-    statusBarItem.tooltip = 'code-brain server not running\nRun: code-brain serve';
+    statusBarItem.tooltip = 'code-brain server not running\nRun: code-brain graph';
   }
 }
 

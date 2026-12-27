@@ -10,7 +10,7 @@
  * This is a killer feature that no competitor has.
  */
 
-import { GraphModel } from '../graph/index.js';
+import { GraphModel } from '../graph/model.js';
 import { GraphNode, GraphEdge, NodeType, EdgeType } from '../types/models.js';
 import { logger } from '../utils/index.js';
 

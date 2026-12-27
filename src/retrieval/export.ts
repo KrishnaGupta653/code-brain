@@ -20,7 +20,7 @@ import {
   CBv2NodeTypeCode,
   CBv2EdgeTypeCode,
 } from "../types/models.js";
-import { GraphModel } from "../graph/index.js";
+import { GraphModel } from "../graph/model.js";
 import { logger, readSource } from "../utils/index.js";
 import { applySemanticCompression } from "./semantic-compression.js";
 

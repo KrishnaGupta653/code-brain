@@ -12,6 +12,8 @@
 - The database is less than half the size. Existing ones are upgraded automatically, once
 - Symbol IDs no longer depend on line numbers
 - Binary files and files over 2 MB are skipped
+- Commands start in about 0.2 seconds instead of 0.5, because language grammars load only when files are parsed
+- Removed seven packages that nothing used, about 90 MB
 - MCP answers are plain text grouped by file instead of JSON, about a third of the size, and name every symbol with its file and lines; `project_path` defaults to the current folder
 - `callers` and `callees` return direct calls only, for every definition with that name. Use `impact` for indirect ones
 - AI exports contain the most-used code instead of an alphabetical slice, use short IDs, and stay within `--max-tokens`
@@ -38,6 +40,13 @@
 - `index` crashed when `networkx` or Python was missing, and on Haskell data types
 - Parallel parsing started one worker per file and was slower than parsing sequentially
 - Dead-code results listed unresolved calls and exported functions
+- `summarize` always crashed on start. It also sent every request three times, and asked about packages outside the project
+- `chat` and `summarize` used Claude models that have been retired. The default is now `claude-sonnet-5-6`
+- `chat` could drop words from the streamed answer
+- `chat` found no code for most questions unless embeddings were set up, because every word had to match
+- `query --type path` never found a path
+- `query --type cycles`, `analyze` and `detect_cycles` could overflow the stack on very long call chains
+- `fn.call(...)` and `fn.apply(...)` count as calls to `fn`
 - `assemble_context` returned mostly unrelated code. It now ranks symbols by the words they share with the task, including the comment above them, and puts tests last. In 30 questions about unfamiliar projects it found the right code in the first 10 results 23 times, up from 6
 - Template tags, `super()`, functions in TypeScript namespaces and calls through `self.field` were missed or misplaced
 - `this.method()`, `Class.method()`, constructor calls, JSX usage and lazy `import()` now resolve correctly

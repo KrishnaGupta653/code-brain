@@ -3,13 +3,12 @@
  * Generates persistent module summaries for better AI context.
  */
 
-import { logger } from '../utils/index.js';
+import { getChatModel, logger } from '../utils/index.js';
 
 export interface AnthropicConfig {
   apiKey: string;
   model?: string;
   maxTokens?: number;
-  temperature?: number;
 }
 
 export interface SummaryRequest {
@@ -37,14 +36,13 @@ export class AnthropicClient {
   private apiKey: string;
   private model: string;
   private maxTokens: number;
-  private temperature: number;
   private baseUrl: string = 'https://api.anthropic.com/v1';
 
   constructor(config: AnthropicConfig) {
     this.apiKey = config.apiKey;
-    this.model = config.model || 'claude-3-5-sonnet-20241022';
-    this.maxTokens = config.maxTokens || 500;
-    this.temperature = config.temperature || 0.3;
+    this.model = config.model || getChatModel('anthropic');
+    // Room for the model's thinking as well as the short answer
+    this.maxTokens = config.maxTokens || 8000;
   }
 
   /**
@@ -64,7 +62,6 @@ export class AnthropicClient {
         body: JSON.stringify({
           model: this.model,
           max_tokens: this.maxTokens,
-          temperature: this.temperature,
           messages: [
             {
               role: 'user',
@@ -131,7 +128,8 @@ export class AnthropicClient {
    * Parse summary response from Anthropic.
    */
   private parseSummaryResponse(data: any, request: SummaryRequest): SummaryResponse {
-    const content = data.content?.[0]?.text || '';
+    const content: string = data.content?.find((block: any) => block.type === 'text')?.text ?? '';
+    if (!content) throw new Error(`No summary returned (${data.stop_reason})`);
     const tokens = data.usage?.output_tokens || 0;
 
     try {
@@ -170,11 +168,10 @@ export class AnthropicClient {
     const results = new Map<string, SummaryResponse>();
     const queue = [...requests];
 
+    // The workers share one queue, so each request is sent once.
     const processBatch = async () => {
-      let _head = 0;
-      while (_head < queue.length) {
-        const request = queue[_head++];
-        if (!request) break;
+      let request: SummaryRequest | undefined;
+      while ((request = queue.shift())) {
 
         try {
           const summary = await this.generateSummary(request);
