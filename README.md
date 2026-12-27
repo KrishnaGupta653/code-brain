@@ -211,7 +211,7 @@ The runtime is split into a Node product layer and a Python analytics layer.
   Bridge to the Python analytics process.
 - `python/analytics`
   NetworkX centrality, ranking, shortest-path, and clustering support.
-- `ui/public`
+- `ui/src`
   2D graph UI for browsing files, symbols, routes, config items, docs, and tests.
 - `tests`
   Parser, graph, export, and integration coverage.
@@ -237,7 +237,7 @@ code-brain/
 ├── python/
 │   ├── analytics/
 │   └── requirements.txt
-├── ui/public/
+├── ui/src/
 └── tests/
 ```
 

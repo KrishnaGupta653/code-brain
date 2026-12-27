@@ -34,7 +34,7 @@ export async function createGraphServer(
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
-        scriptSrc: ["'self'", "'unsafe-inline'", "https://cdnjs.cloudflare.com"],  // needed for graph UI fallback
+        scriptSrc: ["'self'", "'unsafe-inline'", "https://cdnjs.cloudflare.com"],  // cdnjs was only needed by the old fallback UI
         styleSrc: ["'self'", "'unsafe-inline'", "https://cdnjs.cloudflare.com"],
         connectSrc: ["'self'", "https://api.github.com", "ws://localhost:*", "wss://localhost:*"],
         imgSrc: ["'self'", "data:", "blob:"],
@@ -71,11 +71,14 @@ export async function createGraphServer(
   }
   
   const uiDist = path.resolve(__dirname, "../../ui/dist");
-  const uiPublic = path.resolve(__dirname, "../../ui/public");
-  const staticDir = fs.existsSync(uiDist) ? uiDist : uiPublic;
-  logger.info(`Serving static files from: ${staticDir}`);
-  logger.info(`UI dist exists: ${fs.existsSync(uiDist)}`);
-  app.use(express.static(staticDir));
+  const uiIndex = path.join(uiDist, "index.html");
+  const uiMissingMessage = "The code-brain UI has not been built. Run `npm run build` in the code-brain folder, then reload this page. The API under /api works without it.";
+  if (fs.existsSync(uiIndex)) {
+    logger.info(`Serving static files from: ${uiDist}`);
+  } else {
+    logger.warn(uiMissingMessage);
+  }
+  app.use(express.static(uiDist));
 
   const ctx = createServerContext(projectRoot);
 
@@ -111,12 +114,17 @@ export async function createGraphServer(
   registerQueryRoutes(app, ctx);
   registerAnalysisRoutes(app, ctx);
 
-  app.get("*", (_req, res, next) => {
-    if (!fs.existsSync(path.join(staticDir, "index.html"))) {
-      next();
+  // Without this, a mistyped API address would get the UI page and a 200.
+  app.use("/api", (_req, res) => {
+    res.status(404).json({ error: "API endpoint not found" });
+  });
+
+  app.get("*", (_req, res) => {
+    if (!fs.existsSync(uiIndex)) {
+      res.status(503).type("text").send(uiMissingMessage);
       return;
     }
-    res.sendFile(path.join(staticDir, "index.html"));
+    res.sendFile(uiIndex);
   });
 
   // The API serves source code, so only listen beyond this machine when deployed
