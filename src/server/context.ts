@@ -103,7 +103,8 @@ export function createServerContext(projectRoot: string): ServerContext {
         ? nextRankingScores
         : deriveRankingScores(ctx.analytics);
       ctx.rankingByNode = new Map(ctx.rankingScores.map((score) => [score.nodeId, score]));
-      ctx.queryEngine = new QueryEngine(ctx.graph, storage, ctx.activeProjectRoot);
+      // The stored search index only covers this project, so a GitHub repository is searched in memory.
+      ctx.queryEngine = new QueryEngine(ctx.graph, nextRoot === resolvedProjectRoot ? storage : undefined, nextRoot);
     },
   };
   return ctx;

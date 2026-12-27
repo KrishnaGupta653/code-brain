@@ -1,4 +1,4 @@
-import express from "express";
+import express, { type ErrorRequestHandler } from "express";
 import fs from "fs";
 import { Server } from "http";
 import path from "path";
@@ -34,8 +34,8 @@ export async function createGraphServer(
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
-        scriptSrc: ["'self'", "'unsafe-inline'", "https://cdnjs.cloudflare.com"],  // cdnjs was only needed by the old fallback UI
-        styleSrc: ["'self'", "'unsafe-inline'", "https://cdnjs.cloudflare.com"],
+        scriptSrc: ["'self'", "'unsafe-inline'"],
+        styleSrc: ["'self'", "'unsafe-inline'"],
         connectSrc: ["'self'", "https://api.github.com", "ws://localhost:*", "wss://localhost:*"],
         imgSrc: ["'self'", "data:", "blob:"],
         fontSrc: ["'self'", "data:"],
@@ -126,6 +126,23 @@ export async function createGraphServer(
     }
     res.sendFile(uiIndex);
   });
+
+  // Express's own error page shows the stack trace, with local file paths.
+  const handleError: ErrorRequestHandler = (error, _req, res, next) => {
+    if (res.headersSent) {
+      next(error);
+      return;
+    }
+    const status = error.status >= 400 && error.status < 500 ? error.status : 500;
+    if (status === 500) logger.error("Request failed", error);
+    const messages: Record<number, string> = {
+      400: "Malformed request: check the JSON body and the URL encoding",
+      413: "Request body is too large",
+      500: "Internal server error",
+    };
+    res.status(status).json({ error: messages[status] ?? "Request could not be handled" });
+  };
+  app.use(handleError);
 
   // The API serves source code, so only listen beyond this machine when deployed
   // behind a proxy/container (same signals as trust proxy above) or asked to via HOST.

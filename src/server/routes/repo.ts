@@ -66,6 +66,11 @@ export function registerRepoRoutes(app: Express, ctx: ServerContext): void {
                 const redirectUrl = response.headers.location;
                 if (redirectUrl) {
                   https.get(redirectUrl, { headers: { 'User-Agent': 'code-brain' } }, (redirectResponse) => {
+                    // GitHub redirects before it checks the branch, so this is where a missing one shows up.
+                    if (redirectResponse.statusCode === 404) {
+                       reject(new Error("404"));
+                       return;
+                    }
                     if (redirectResponse.statusCode !== 200) {
                        reject(new Error(`Failed to download zip from redirect: ${redirectResponse.statusCode}`));
                        return;
