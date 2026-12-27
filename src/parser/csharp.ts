@@ -51,7 +51,7 @@ export class CSharpParser {
         if (nameNode) {
           imports.push({
             module: nameNode.text,
-            location: this.nodeToSpan(filePath, usingNode, content),
+            location: this.nodeToSpan(filePath, usingNode),
             bindings: [],
           });
         }
@@ -68,7 +68,7 @@ export class CSharpParser {
       }
 
       // Extract classes, interfaces, structs, enums
-      this.extractTypes(root, filePath, content, symbols, exports, entryPoints, namespaceName);
+      this.extractTypes(root, filePath, symbols, exports, entryPoints, namespaceName);
 
       // tree-sitter recovers from syntax errors, so only give up when nothing was found.
       if (root.hasError && symbols.length === 0) {
@@ -95,7 +95,6 @@ export class CSharpParser {
   private static extractTypes(
     root: Parser.SyntaxNode,
     filePath: string,
-    content: string,
     symbols: ParsedSymbol[],
     exports: ParsedExport[],
     entryPoints: Set<string>,
@@ -120,7 +119,7 @@ export class CSharpParser {
       symbols.push({
         name,
         type: nodeType,
-        location: this.nodeToSpan(filePath, typeNode, content),
+        location: this.nodeToSpan(filePath, typeNode),
         isExported: isPublic,
         metadata: {
           modifiers,
@@ -133,7 +132,7 @@ export class CSharpParser {
         exports.push({
           name,
           exportedName: name,
-          location: this.nodeToSpan(filePath, typeNode, content),
+          location: this.nodeToSpan(filePath, typeNode),
           kind: 'named',
         });
       }
@@ -141,7 +140,7 @@ export class CSharpParser {
       // Extract methods
       const bodyNode = typeNode.childForFieldName('body');
       if (bodyNode) {
-        this.extractMethods(filePath, bodyNode, content, symbols, entryPoints, name);
+        this.extractMethods(filePath, bodyNode, symbols, entryPoints, name);
       }
     }
   }
@@ -149,11 +148,11 @@ export class CSharpParser {
   private static extractMethods(
     filePath: string,
     bodyNode: Parser.SyntaxNode,
-    content: string,
     symbols: ParsedSymbol[],
     entryPoints: Set<string>,
     className: string
   ): void {
+    const isInterface = bodyNode.parent?.type === 'interface_declaration';
     const methodNodes = bodyNode.children.filter(n =>
       ['method_declaration', 'constructor_declaration'].includes(n.type)
     );
@@ -165,14 +164,15 @@ export class CSharpParser {
       const name = nameNode.text;
       const modifiers = this.extractModifiers(methodNode);
       const isStatic = modifiers.includes('static');
-      const isPublic = modifiers.includes('public');
+      // Interface members are public unless they say otherwise.
+      const isPublic = modifiers.includes('public') || (isInterface && !modifiers.includes('private'));
       const params = this.extractParameters(methodNode);
       const returnType = this.extractReturnType(methodNode);
 
       // Check for Main method (entry point)
       const isMain = name === 'Main' && isStatic;
       if (isMain) {
-        entryPoints.add(`${className}.Main`);
+        entryPoints.add('Main');
       }
 
       // Check for test attributes
@@ -183,8 +183,8 @@ export class CSharpParser {
       symbols.push({
         name,
         type: 'method',
-        location: this.nodeToSpan(filePath, methodNode, content),
-        isExported: false,
+        location: this.nodeToSpan(filePath, methodNode),
+        isExported: isPublic,
         params,
         returnType,
         metadata: {
@@ -200,8 +200,8 @@ export class CSharpParser {
   private static extractModifiers(node: Parser.SyntaxNode): string[] {
     const modifiers: string[] = [];
     for (const child of node.children) {
-      if (['public', 'private', 'protected', 'internal', 'static', 'abstract', 'virtual', 'override', 'async'].includes(child.type)) {
-        modifiers.push(child.type);
+      if (child.type === 'modifier') {
+        modifiers.push(child.text);
       }
     }
     return modifiers;
@@ -240,7 +240,7 @@ export class CSharpParser {
       return 'void';
     }
     
-    const typeNode = node.childForFieldName('type');
+    const typeNode = node.childForFieldName('returns');
     return typeNode ? typeNode.text : 'void';
   }
 
@@ -260,7 +260,7 @@ export class CSharpParser {
     return results;
   }
 
-  private static nodeToSpan(filePath: string, node: Parser.SyntaxNode, content: string): SourceSpan {
+  private static nodeToSpan(filePath: string, node: Parser.SyntaxNode): SourceSpan {
     return {
       file: filePath,
       startLine: node.startPosition.row + 1,

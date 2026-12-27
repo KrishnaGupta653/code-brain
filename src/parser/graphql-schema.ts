@@ -8,7 +8,6 @@ import fs from 'fs';
 import path from 'path';
 import { createHash } from 'crypto';
 import {
-  parse,
   buildSchema,
   GraphQLSchema,
   GraphQLObjectType,
@@ -27,7 +26,6 @@ import {
   isUnionType,
   isScalarType,
 } from 'graphql';
-import { logger } from '../utils/logger.js';
 
 export interface ParsedGraphQL {
   path: string;
@@ -101,9 +99,6 @@ export class GraphQLSchemaParser {
     const hash = createHash('sha256').update(content).digest('hex');
 
     try {
-      // Parse SDL
-      const documentAST = parse(content);
-      
       // Build schema
       const schema = buildSchema(content);
 

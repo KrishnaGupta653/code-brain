@@ -1,5 +1,3 @@
-import Rust from 'tree-sitter-rust';
-import CSharp from 'tree-sitter-c-sharp';
 import Cpp from 'tree-sitter-cpp';
 import C from 'tree-sitter-c';
 import Ruby from 'tree-sitter-ruby';

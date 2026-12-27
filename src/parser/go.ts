@@ -54,10 +54,10 @@ export class GoParser {
       }
 
       // Extract imports
-      this.extractImports(filePath, root, content, imports);
+      this.extractImports(filePath, root, imports);
 
       // Extract top-level declarations
-      this.extractDeclarations(filePath, root, content, symbols, exports, entryPoints, packageName);
+      this.extractDeclarations(filePath, root, symbols, exports, entryPoints, packageName);
 
       // tree-sitter recovers from syntax errors, so only give up when nothing was found.
       if (root.hasError && symbols.length === 0) {
@@ -84,7 +84,6 @@ export class GoParser {
   private static extractImports(
     filePath: string,
     root: Parser.SyntaxNode,
-    content: string,
     imports: ParsedImport[]
   ): void {
     const importNodes = root.children.filter(n => n.type === 'import_declaration');
@@ -99,11 +98,11 @@ export class GoParser {
           // Multiple imports in parentheses
           const specs = specNode.children.filter(n => n.type === 'import_spec');
           for (const spec of specs) {
-            this.extractImportSpec(filePath, spec, content, imports);
+            this.extractImportSpec(filePath, spec, imports);
           }
         } else {
           // Single import
-          this.extractImportSpec(filePath, specNode, content, imports);
+          this.extractImportSpec(filePath, specNode, imports);
         }
       }
     }
@@ -112,7 +111,6 @@ export class GoParser {
   private static extractImportSpec(
     filePath: string,
     specNode: Parser.SyntaxNode,
-    content: string,
     imports: ParsedImport[]
   ): void {
     const pathNode = specNode.children.find(n => n.type === 'interpreted_string_literal');
@@ -120,7 +118,7 @@ export class GoParser {
       const module = pathNode.text.slice(1, -1); // Remove quotes
       imports.push({
         module,
-        location: this.nodeToSpan(filePath, specNode, content),
+        location: this.nodeToSpan(filePath, specNode),
         bindings: [],
       });
     }
@@ -129,7 +127,6 @@ export class GoParser {
   private static extractDeclarations(
     filePath: string,
     root: Parser.SyntaxNode,
-    content: string,
     symbols: ParsedSymbol[],
     exports: ParsedExport[],
     entryPoints: Set<string>,
@@ -137,13 +134,13 @@ export class GoParser {
   ): void {
     for (const node of root.children) {
       if (node.type === 'function_declaration') {
-        this.extractFunction(filePath, node, content, symbols, exports, entryPoints, packageName);
+        this.extractFunction(filePath, node, symbols, exports, entryPoints, packageName);
       } else if (node.type === 'method_declaration') {
-        this.extractMethod(filePath, node, content, symbols, packageName);
+        this.extractMethod(filePath, node, symbols, packageName);
       } else if (node.type === 'type_declaration') {
-        this.extractType(filePath, node, content, symbols, exports, packageName);
+        this.extractType(filePath, node, symbols, exports, packageName);
       } else if (node.type === 'var_declaration' || node.type === 'const_declaration') {
-        this.extractVariable(filePath, node, content, symbols, exports, packageName);
+        this.extractVariable(filePath, node, symbols, exports, packageName);
       }
     }
   }
@@ -151,7 +148,6 @@ export class GoParser {
   private static extractFunction(
     filePath: string,
     node: Parser.SyntaxNode,
-    content: string,
     symbols: ParsedSymbol[],
     exports: ParsedExport[],
     entryPoints: Set<string>,
@@ -169,7 +165,7 @@ export class GoParser {
     symbols.push({
       name,
       type: 'function',
-      location: this.nodeToSpan(filePath, node, content),
+      location: this.nodeToSpan(filePath, node),
       isExported,
       params,
       returnType,
@@ -183,7 +179,7 @@ export class GoParser {
       exports.push({
         name,
         exportedName: name,
-        location: this.nodeToSpan(filePath, node, content),
+        location: this.nodeToSpan(filePath, node),
         kind: 'named',
       });
     }
@@ -197,7 +193,6 @@ export class GoParser {
   private static extractMethod(
     filePath: string,
     node: Parser.SyntaxNode,
-    content: string,
     symbols: ParsedSymbol[],
     packageName: string
   ): void {
@@ -223,7 +218,7 @@ export class GoParser {
     symbols.push({
       name,
       type: 'method',
-      location: this.nodeToSpan(filePath, node, content),
+      location: this.nodeToSpan(filePath, node),
       isExported: this.isExported(name),
       params,
       returnType,
@@ -237,7 +232,6 @@ export class GoParser {
   private static extractType(
     filePath: string,
     node: Parser.SyntaxNode,
-    content: string,
     symbols: ParsedSymbol[],
     exports: ParsedExport[],
     packageName: string
@@ -264,7 +258,7 @@ export class GoParser {
       symbols.push({
         name,
         type: 'class', // Map to class for consistency
-        location: this.nodeToSpan(filePath, specNode, content),
+        location: this.nodeToSpan(filePath, specNode),
         isExported,
         metadata: {
           packageName,
@@ -276,7 +270,7 @@ export class GoParser {
         exports.push({
           name,
           exportedName: name,
-          location: this.nodeToSpan(filePath, specNode, content),
+          location: this.nodeToSpan(filePath, specNode),
           kind: 'named',
         });
       }
@@ -286,7 +280,6 @@ export class GoParser {
   private static extractVariable(
     filePath: string,
     node: Parser.SyntaxNode,
-    content: string,
     symbols: ParsedSymbol[],
     exports: ParsedExport[],
     packageName: string
@@ -304,7 +297,7 @@ export class GoParser {
       symbols.push({
         name,
         type: 'variable',
-        location: this.nodeToSpan(filePath, specNode, content),
+        location: this.nodeToSpan(filePath, specNode),
         isExported,
         metadata: {
           packageName,
@@ -316,7 +309,7 @@ export class GoParser {
         exports.push({
           name,
           exportedName: name,
-          location: this.nodeToSpan(filePath, specNode, content),
+          location: this.nodeToSpan(filePath, specNode),
           kind: 'named',
         });
       }
@@ -328,7 +321,7 @@ export class GoParser {
     return name.length > 0 && name[0] === name[0].toUpperCase();
   }
 
-  private static nodeToSpan(filePath: string, node: Parser.SyntaxNode, content: string): SourceSpan {
+  private static nodeToSpan(filePath: string, node: Parser.SyntaxNode): SourceSpan {
     return {
       file: filePath,
       startLine: node.startPosition.row + 1,

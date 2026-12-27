@@ -285,7 +285,7 @@ code-brain graph
 code-brain query --type callers --symbol MyFunction
 code-brain analyze --git
 code-brain export --format ai --max-tokens 100000
-code-brain export --format ai --focus src/parser --model gpt-4
+code-brain export --format ai --focus src/parser
 code-brain clean --path /path/to/project --force
 code-brain mcp
 ```

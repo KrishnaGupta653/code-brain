@@ -29,7 +29,6 @@ export interface ExportOptions {
   focus?: string;
   maxTokens?: number;
   top?: number;
-  model?: string;
 }
 
 interface ModuleSummary {
@@ -91,33 +90,14 @@ export class ExportEngine {
     private projectRoot?: string,
   ) {}
 
-  /**
-   * Estimate tokens for text based on content type.
-   */
-  private static estimateTextTokens(
-    text: string,
-    kind: 'identifier' | 'json' | 'prose' | 'code'
-  ): number {
-    const len = text.length;
-    switch (kind) {
-      case 'identifier': return Math.ceil(len / 3);   // camelCase/PascalCase: ~3 chars/token
-      case 'json':       return Math.ceil(len / 2);   // JSON structure overhead: ~2 chars/token
-      case 'prose':      return Math.ceil(len / 4);   // English text: ~4 chars/token
-      case 'code':       return Math.ceil(len / 3.5); // Mixed code: ~3.5 chars/token
-    }
-  }
-
   exportForAI(
     queryResult: QueryResult,
     focus?: string,
     analyticsResult?: AnalyticsResult,
     maxTokens?: number,
     top?: number,
-    model?: string, // Deprecated: pass maxTokens directly
   ): AIExportBundle {
-    // model parameter is now purely informational.
-    // Users must pass maxTokens explicitly for their model's context window.
-    // If neither is provided, default to 100,000 tokens (safe for most current models).
+    // Callers pass maxTokens for their model's context window. Without it, default to 100,000 tokens (safe for most current models).
     const effectiveMaxTokens = maxTokens ?? 100_000;
 
     // Apply semantic compression for better compression ratio
@@ -191,9 +171,8 @@ export class ExportEngine {
    */
   exportCBv2(
     queryResult: QueryResult,
-    focus?: string,
     maxTokens?: number,
-  ): CBv2Bundle {
+  ): CBv2Bundle & { truncated?: true } {
     const effectiveMaxTokens = maxTokens ?? 100_000;
 
     // Apply semantic compression
@@ -206,20 +185,31 @@ export class ExportEngine {
       }
     );
 
-    let nodes = compressed.nodes;
-    let edges = compressed.edges;
+    const importance = this.computeImportance({ ...compressed, truncated: false });
+    const ranked = compressed.nodes.sort((a, b) => (importance.get(b.id) ?? 0) - (importance.get(a.id) ?? 0));
+    const isFile = (node: GraphNode) => node.type === 'file' || node.type === 'project';
+    const files = ranked.filter(isFile);
+    const symbols = ranked.filter((node) => !isFile(node));
 
-    // Prune by token budget if needed
-    if (effectiveMaxTokens) {
-      const importance = this.computeImportance({ nodes, edges, truncated: false });
-      const pruned = this.pruneByTokenBudget(
-        { nodes, edges, truncated: false },
-        effectiveMaxTokens,
-      );
-      nodes = pruned.nodes;
-      edges = pruned.edges;
+    // Trim files and symbols separately: files have the most links and would crowd out functions.
+    let bundle: CBv2Bundle & { truncated?: true } = this.buildCBv2Bundle(ranked, compressed.edges);
+    if (queryResult.truncated) bundle.truncated = true;
+    for (let share = 0.95; share > 0.005 && estimateTokensAccurate(bundle) > effectiveMaxTokens; share *= 0.9) {
+      const nodes = [files, symbols].flatMap((group) => group.slice(0, Math.floor(group.length * share)));
+      const kept = new Set(nodes.map((node) => node.id));
+      const edges = compressed.edges.filter((edge) => kept.has(edge.from) && kept.has(edge.to));
+      bundle = { ...this.buildCBv2Bundle(nodes, edges), truncated: true };
     }
 
+    logger.info(
+      `CBv2 export: ${bundle.n.length} nodes, ${bundle.e.length} edges ` +
+      `(~${Math.round(JSON.stringify(bundle).length / 1024)}KB)`
+    );
+
+    return bundle;
+  }
+
+  private buildCBv2Bundle(nodes: GraphNode[], edges: GraphEdge[]): CBv2Bundle {
     // Convert nodes to compact tuples
     const nodeTuples: CBv2NodeTuple[] = nodes.map(node => {
       const typeCode = CBv2NodeTypeCode[node.type] ?? 0;
@@ -275,7 +265,7 @@ export class ExportEngine {
       .map(e => e.to);
     const unresolvedCount = edges.filter(e => !e.resolved).length;
 
-    const bundle: CBv2Bundle = {
+    return {
       v: 2,
       p: {
         n: this.projectMetadata.name,
@@ -294,13 +284,6 @@ export class ExportEngine {
       },
       t: Date.now(),
     };
-
-    logger.info(
-      `CBv2 export: ${nodeTuples.length} nodes, ${edgeTuples.length} edges ` +
-      `(~${Math.round(JSON.stringify(bundle).length / 1024)}KB)`
-    );
-
-    return bundle;
   }
 
   /**
@@ -424,8 +407,6 @@ export class ExportEngine {
 
     // Build summary for each directory
     for (const [dir, files] of filesByDir) {
-      const fileIds = new Set(files.map(f => f.id));
-      
       // Find all symbols in these files
       const symbols = queryResult.nodes.filter(n => {
         const filePath = n.metadata?.filePath as string || n.location?.file || '';
@@ -533,7 +514,6 @@ export class ExportEngine {
 
     // Level 1: Project overview
     const unresolvedCalls = queryResult.edges.filter(e => e.type === 'CALLS_UNRESOLVED').length;
-    const totalCalls = queryResult.edges.filter(e => e.type === 'CALLS' || e.type === 'CALLS_UNRESOLVED').length;
     
     const projectOverview: ProjectMetadata = {
       ...this.projectMetadata,
@@ -755,141 +735,6 @@ export class ExportEngine {
 
   exportAsYAML(queryResult: QueryResult, focus?: string): string {
     return toYAML(this.createBundle(queryResult, "yaml", focus));
-  }
-
-  private pruneByTokenBudget(
-    queryResult: QueryResult,
-    maxTokens: number,
-    analyticsResult?: AnalyticsResult,
-    moduleSummaries?: Map<string, ModuleSummary>,
-  ): QueryResult {
-    // Reserve 20% for metadata and structure, apply safety margin
-    const SAFETY = 0.85;
-    const contentBudget = Math.floor(maxTokens * SAFETY * 0.8);
-    const nodeContentBudget = Math.floor(contentBudget * 0.7);
-    const edgeContentBudget = Math.floor(contentBudget * 0.3);
-
-    // Rank nodes by importance if analytics available
-    const rankedNodes = this.rankNodesForExport(
-      queryResult.nodes,
-      analyticsResult,
-    );
-
-    // Prune nodes by token budget
-    let nodeTokenCount = 0;
-    const selectedNodeIds = new Set<string>();
-
-    for (const node of rankedNodes) {
-      const nodeTokens = this.estimateNodeTokens(node);
-      if (nodeTokenCount + nodeTokens <= nodeContentBudget) {
-        nodeTokenCount += nodeTokens;
-        selectedNodeIds.add(node.id);
-      }
-    }
-
-    // Filter edges to only selected nodes
-    const selectedEdges = queryResult.edges.filter(
-      (edge) => selectedNodeIds.has(edge.from) && selectedNodeIds.has(edge.to),
-    );
-
-    // Prune edges by token budget if needed
-    let edgeTokenCount = 0;
-    const finalEdges: GraphEdge[] = [];
-
-    for (const edge of selectedEdges) {
-      const edgeTokens = this.estimateEdgeTokens(edge);
-      if (edgeTokenCount + edgeTokens <= edgeContentBudget) {
-        edgeTokenCount += edgeTokens;
-        finalEdges.push(edge);
-      }
-    }
-
-    const selectedNodes = Array.from(selectedNodeIds)
-      .map((id) => queryResult.nodes.find((n) => n.id === id))
-      .filter((n): n is GraphNode => Boolean(n));
-
-    return {
-      nodes: selectedNodes,
-      edges: finalEdges,
-      truncated:
-        selectedNodes.length < queryResult.nodes.length ||
-        finalEdges.length < queryResult.edges.length,
-    };
-  }
-
-  private rankNodesForExport(
-    nodes: GraphNode[],
-    analyticsResult?: AnalyticsResult,
-  ): GraphNode[] {
-    return [...nodes].sort((a, b) => {
-      // Priority 1: Focus-related nodes first
-      const aIsFocus =
-        a.type === "file" || a.type === "class" || a.type === "function";
-      const bIsFocus =
-        b.type === "file" || b.type === "class" || b.type === "function";
-      if (aIsFocus !== bIsFocus) return aIsFocus ? -1 : 1;
-
-      // Priority 2: By centrality if available
-      if (analyticsResult) {
-        const aScore = analyticsResult.centrality.get(a.id) ?? 0;
-        const bScore = analyticsResult.centrality.get(b.id) ?? 0;
-        if (aScore !== bScore) return bScore - aScore;
-      }
-
-      // Priority 3: By type importance
-      const typeOrder = {
-        file: 1,
-        class: 2,
-        function: 3,
-        method: 4,
-        route: 5,
-        interface: 6,
-        type: 7,
-        constant: 8,
-        variable: 9,
-        config: 10,
-      };
-      const aTypeOrder = typeOrder[a.type as keyof typeof typeOrder] ?? 100;
-      const bTypeOrder = typeOrder[b.type as keyof typeof typeOrder] ?? 100;
-      if (aTypeOrder !== bTypeOrder) return aTypeOrder - bTypeOrder;
-
-      // Fallback: alphabetical
-      return a.name.localeCompare(b.name);
-    });
-  }
-
-  private estimateNodeTokens(node: GraphNode): number {
-    let tokens = 0;
-
-    tokens += ExportEngine.estimateTextTokens(node.name, 'identifier');
-    tokens += ExportEngine.estimateTextTokens(node.fullName || '', 'identifier');
-    tokens += ExportEngine.estimateTextTokens(node.summary || '', 'prose');
-    tokens += ExportEngine.estimateTextTokens(JSON.stringify(node.metadata || {}), 'json');
-    tokens += node.provenance.source.reduce((sum, span) => {
-      return (
-        sum +
-        ExportEngine.estimateTextTokens(span.file || '', 'identifier') +
-        ExportEngine.estimateTextTokens(span.text || '', 'code')
-      );
-    }, 0);
-
-    return Math.ceil(tokens);
-  }
-
-  private estimateEdgeTokens(edge: GraphEdge): number {
-    let tokens = 0;
-
-    tokens += 50; // Edge type and structure
-    tokens += ExportEngine.estimateTextTokens(JSON.stringify(edge.metadata || {}), 'json');
-    tokens += (edge.sourceLocation || []).reduce((sum, span) => {
-      return (
-        sum +
-        ExportEngine.estimateTextTokens(span.file || '', 'identifier') +
-        ExportEngine.estimateTextTokens(span.text || '', 'code')
-      );
-    }, 0);
-
-    return Math.ceil(tokens);
   }
 
   private createBundle(

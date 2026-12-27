@@ -14,12 +14,11 @@ export async function exportCommand(
   focus?: string,
   maxTokens?: number,
   top?: number,
-  model?: string,
   full?: boolean,
   outputFile?: string,
   stdout?: boolean,
 ): Promise<string> {
-  logger.info(`Exporting code-brain graph (format: ${format}${model ? `, model: ${model}` : ''}${full ? ', full graph' : ''})`);
+  logger.info(`Exporting code-brain graph (format: ${format}${full ? ', full graph' : ''})`);
 
   let storage: SQLiteStorage | null = null;
 
@@ -68,8 +67,11 @@ export async function exportCommand(
         truncated: false,
       };
     } else if (focus) {
-      const focusNode = queryEngine.resolveFocus(focus);
-      if (!focusNode) {
+      const folder = queryEngine.findFolder(focus);
+      const focusNode = folder ? null : queryEngine.resolveFocus(focus);
+      if (folder) {
+        queryResult = folder;
+      } else if (!focusNode) {
         logger.warn(`No nodes found matching focus: ${focus}`);
         queryResult = { nodes: [], edges: [], truncated: false };
       } else {
@@ -129,7 +131,7 @@ export async function exportCommand(
       }
     }
 
-    // Export with optional token limit and model
+    // Export with optional token limit
     const tokenBudget = maxTokens || config.maxTokensExport;
     const exporter = new ExportEngine(graph, project, projectRoot);
 
@@ -141,13 +143,11 @@ export async function exportCommand(
         analyticsResult,
         tokenBudget,
         top,
-        model,
       );
       output = JSON.stringify(bundle); // compact: indentation costs an LLM ~30% more tokens
     } else if (format === "cbv2") {
       const bundle = exporter.exportCBv2(
         queryResult,
-        focus,
         tokenBudget,
       );
       output = JSON.stringify(bundle);

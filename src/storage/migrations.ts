@@ -11,7 +11,7 @@ const MIGRATIONS: Migration[] = [
   {
     version: 1,
     description: 'Initial schema — baseline',
-    up: (_db) => {
+    up: () => {
       // No-op: schema already applied by initialize()
     },
   },
@@ -336,7 +336,7 @@ const MIGRATIONS: Migration[] = [
           );
         `);
         logger.debug('vec_embeddings virtual table created successfully');
-      } catch (err) {
+      } catch {
         logger.warn('Failed to create vec_embeddings table (sqlite-vec not available). Vector search will use full scan.');
       }
     },

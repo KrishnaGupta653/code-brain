@@ -44,10 +44,10 @@ export class RustParser {
       const entryPoints = new Set<string>();
 
       // Extract use declarations (imports)
-      this.extractImports(root, filePath, content, imports);
+      this.extractImports(root, filePath, imports);
 
       // Extract items (functions, structs, enums, traits, impls)
-      this.extractItems(root, filePath, content, symbols, exports, entryPoints);
+      this.extractItems(root, filePath, symbols, exports, entryPoints);
 
       // tree-sitter recovers from syntax errors, so only give up when nothing was found.
       if (root.hasError && symbols.length === 0) {
@@ -63,7 +63,7 @@ export class RustParser {
         imports,
         exports,
         entryPoints: Array.from(entryPoints).sort(),
-        isTestFile: this.isTestFile(filePath, content),
+        isTestFile: this.isTestFile(filePath),
         isConfigFile: filePath.endsWith('Cargo.toml'),
       }, root);
     } catch (error) {
@@ -74,7 +74,6 @@ export class RustParser {
   private static extractImports(
     root: Parser.SyntaxNode,
     filePath: string,
-    content: string,
     imports: ParsedImport[]
   ): void {
     const useDeclarations = this.findNodesByType(root, 'use_declaration');
@@ -85,7 +84,7 @@ export class RustParser {
         const module = pathNode.text.replace(/^use\s+/, '').replace(/;$/, '');
         imports.push({
           module,
-          location: this.nodeToSpan(filePath, useNode, content),
+          location: this.nodeToSpan(filePath, useNode),
           bindings: [],
         });
       }
@@ -95,20 +94,18 @@ export class RustParser {
   private static extractItems(
     root: Parser.SyntaxNode,
     filePath: string,
-    content: string,
     symbols: ParsedSymbol[],
     exports: ParsedExport[],
     entryPoints: Set<string>
   ): void {
     for (const child of root.children) {
-      this.processItem(child, filePath, content, symbols, exports, entryPoints);
+      this.processItem(child, filePath, symbols, exports, entryPoints);
     }
   }
 
   private static processItem(
     node: Parser.SyntaxNode,
     filePath: string,
-    content: string,
     symbols: ParsedSymbol[],
     exports: ParsedExport[],
     entryPoints: Set<string>
@@ -138,7 +135,7 @@ export class RustParser {
         symbols.push({
           name,
           type: 'function',
-          location: this.nodeToSpan(filePath, node, content),
+          location: this.nodeToSpan(filePath, node),
           isExported: isPublic,
           params,
           returnType,
@@ -154,7 +151,7 @@ export class RustParser {
           exports.push({
             name,
             exportedName: name,
-            location: this.nodeToSpan(filePath, node, content),
+            location: this.nodeToSpan(filePath, node),
             kind: 'named',
           });
         }
@@ -169,7 +166,7 @@ export class RustParser {
         symbols.push({
           name,
           type: 'class',
-          location: this.nodeToSpan(filePath, node, content),
+          location: this.nodeToSpan(filePath, node),
           isExported: isPublic,
           metadata: {
             kind: 'struct',
@@ -180,7 +177,7 @@ export class RustParser {
           exports.push({
             name,
             exportedName: name,
-            location: this.nodeToSpan(filePath, node, content),
+            location: this.nodeToSpan(filePath, node),
             kind: 'named',
           });
         }
@@ -195,7 +192,7 @@ export class RustParser {
         symbols.push({
           name,
           type: 'enum',
-          location: this.nodeToSpan(filePath, node, content),
+          location: this.nodeToSpan(filePath, node),
           isExported: isPublic,
         });
 
@@ -203,7 +200,7 @@ export class RustParser {
           exports.push({
             name,
             exportedName: name,
-            location: this.nodeToSpan(filePath, node, content),
+            location: this.nodeToSpan(filePath, node),
             kind: 'named',
           });
         }
@@ -218,7 +215,7 @@ export class RustParser {
         symbols.push({
           name,
           type: 'interface',
-          location: this.nodeToSpan(filePath, node, content),
+          location: this.nodeToSpan(filePath, node),
           isExported: isPublic,
           metadata: {
             kind: 'trait',
@@ -229,7 +226,7 @@ export class RustParser {
           exports.push({
             name,
             exportedName: name,
-            location: this.nodeToSpan(filePath, node, content),
+            location: this.nodeToSpan(filePath, node),
             kind: 'named',
           });
         }
@@ -253,13 +250,14 @@ export class RustParser {
               const name = nameNode.text;
               const params = this.extractParameters(child);
               const returnType = this.extractReturnType(child);
-              const isPublic = this.hasVisibility(child, 'pub');
+              // Methods of a trait take the trait's visibility; `pub` is not allowed on them.
+              const isPublic = traitName !== null || this.hasVisibility(child, 'pub');
 
               symbols.push({
                 name,
                 type: 'method',
-                location: this.nodeToSpan(filePath, child, content),
-                isExported: false,
+                location: this.nodeToSpan(filePath, child),
+                isExported: isPublic,
                 params,
                 returnType,
                 metadata: {
@@ -281,7 +279,7 @@ export class RustParser {
         symbols.push({
           name,
           type: 'module',
-          location: this.nodeToSpan(filePath, node, content),
+          location: this.nodeToSpan(filePath, node),
           isExported: isPublic,
         });
 
@@ -289,7 +287,7 @@ export class RustParser {
         const bodyNode = node.childForFieldName('body');
         if (bodyNode) {
           for (const child of bodyNode.children) {
-            this.processItem(child, filePath, content, symbols, exports, entryPoints);
+            this.processItem(child, filePath, symbols, exports, entryPoints);
           }
         }
         break;
@@ -304,7 +302,7 @@ export class RustParser {
         symbols.push({
           name,
           type: 'variable',
-          location: this.nodeToSpan(filePath, node, content),
+          location: this.nodeToSpan(filePath, node),
           isExported: isPublic,
           metadata: {
             isConst: node.type === 'const_item',
@@ -316,7 +314,7 @@ export class RustParser {
           exports.push({
             name,
             exportedName: name,
-            location: this.nodeToSpan(filePath, node, content),
+            location: this.nodeToSpan(filePath, node),
             kind: 'named',
           });
         }
@@ -383,7 +381,7 @@ export class RustParser {
     return results;
   }
 
-  private static nodeToSpan(filePath: string, node: Parser.SyntaxNode, content: string): SourceSpan {
+  private static nodeToSpan(filePath: string, node: Parser.SyntaxNode): SourceSpan {
     return {
       file: filePath,
       startLine: node.startPosition.row + 1,
@@ -394,7 +392,7 @@ export class RustParser {
     };
   }
 
-  private static isTestFile(filePath: string, content: string): boolean {
+  private static isTestFile(filePath: string): boolean {
     if (/_test\.rs$/.test(filePath)) return true;
     // Rust keeps unit tests inside ordinary source files, so #[test] does not mark a test file.
     return /(?:^|\/)tests?(?:\/|$)/i.test(filePath.replace(/\\/g, '/'));
@@ -515,7 +513,7 @@ export class RustParser {
       imports,
       exports,
       entryPoints,
-      isTestFile: this.isTestFile(filePath, content),
+      isTestFile: this.isTestFile(filePath),
       isConfigFile: filePath.endsWith('Cargo.toml'),
     };
   }

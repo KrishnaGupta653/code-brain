@@ -1,3 +1,4 @@
+import path from 'path';
 import { GraphModel } from '../graph/model.js';
 import { GraphAnalytics } from '../graph/analytics.js';
 import { GraphEdge, GraphNode, NodeType, QueryResult } from '../types/models.js';
@@ -162,6 +163,24 @@ export class QueryEngine {
       .sort((a, b) => a.type.localeCompare(b.type) || a.name.localeCompare(b.name));
   }
 
+  /** Everything in the files under a folder of the project, or null if there is no such folder. */
+  findFolder(focus: string): QueryResult | null {
+    const relative = this.projectRoot && path.isAbsolute(focus) ? path.relative(this.projectRoot, focus) : focus;
+    const folder = path.posix.normalize(`${relative.replace(/\\/g, '/')}/`);
+    const all = this.graph.getNodes();
+    // `parser` can be both a symbol and a folder; the symbol wins, and `parser/` means the folder.
+    if (!focus.includes('/') && all.some((node) => node.name === focus && node.type !== 'module')) return null;
+
+    // A file node is named by its path from the project root.
+    const files = new Set(all.filter((node) => node.type === 'file' && node.name.startsWith(folder)).map((node) => node.location?.file));
+    if (files.size === 0) return null;
+
+    // External modules are recorded at whichever file mentioned them first.
+    const nodes = all.filter((node) => node.type !== 'module' && node.location && files.has(node.location.file));
+    const ids = new Set(nodes.map((node) => node.id));
+    return { nodes, edges: this.graph.getEdges().filter((edge) => ids.has(edge.from) && ids.has(edge.to)), truncated: false };
+  }
+
   resolveFocus(focus: string): GraphNode | null {
     const exactMatches = this.graph.getNodes().filter(node => {
       const names = [node.name, node.fullName || '', String(node.metadata?.filePath || '')];
@@ -249,6 +268,9 @@ export class QueryEngine {
       .filter(node => {
         // Must be exported
         if (!node.metadata?.exported) return false;
+
+        // A method is reached through its type, never imported by itself
+        if (node.type === 'method') return false;
         
         // Exclude entry points
         if (entryPointIds.has(node.id)) return false;

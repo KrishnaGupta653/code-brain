@@ -179,4 +179,64 @@ describe('Cross-file links by language', () => {
     expect(bundle.nodes.some((node) => node.type === 'function')).toBe(true);
     expect(bundle.edges.some((edge) => edge.type === 'CALLS')).toBe(true);
   });
+
+  describe('visibility in Rust, Java and C#', () => {
+    const method = (graph: GraphModel, name: string) => graph.getNodes().find((node) => node.name === name && node.type === 'method')!;
+    const dead = (graph: GraphModel) => graph.getNodes().filter((node) => node.metadata?.isDead).map((node) => node.name).sort();
+    const entryPoints = (graph: GraphModel) => graph.getEdgesByType('ENTRY_POINT').map((edge) => graph.getNode(edge.to)!)
+      .filter((node) => node.type !== 'file').map((node) => node.fullName);
+
+    // Each library calls something, so methods without callers are candidates for dead code.
+    const libraries: Array<[string, string, string]> = [
+      ['Rust', 'src/lib.rs', 'pub struct Queue;\n\nimpl Queue {\n    pub fn open_one(&self) { helper() }\n    fn hidden_one(&self) { helper() }\n}\n\nimpl Drop for Queue {\n    fn drop(&mut self) { helper() }\n}\n\nfn helper() {}\n'],
+      ['Java', 'src/Queue.java', 'package acme;\n\npublic class Queue {\n  public void open_one() { helper(); }\n  private void hidden_one() { helper(); }\n  private void helper() {}\n}\n\npublic interface Port {\n  void drop();\n}\n'],
+      ['C#', 'Queue.cs', 'namespace Acme {\n  public class Queue {\n    public void open_one() { helper(); }\n    private void hidden_one() { helper(); }\n    private void helper() {}\n  }\n  public interface Port {\n    void drop();\n  }\n}\n'],
+    ];
+
+    it.each(libraries)('%s: only private methods can be dead', async (_language, file, content) => {
+      const graph = await build({ [file]: content });
+      expect(['open_one', 'hidden_one', 'drop'].map((name) => method(graph, name).metadata?.exported)).toEqual([true, false, true]);
+      expect(dead(graph)).toEqual(['hidden_one']);
+      // A method is reached through its type, so it is not an export someone forgot to import.
+      expect(new QueryEngine(graph).findDeadExports().filter((node) => node.type === 'method')).toEqual([]);
+    });
+
+    it('reads C# modifiers, return types and Main', async () => {
+      const graph = await build({ 'Program.cs': 'public class Program {\n  static async Task<int> Main(string[] args) { return 0; }\n  public static string Name() { return ""; }\n}\nclass Inner {}\n' });
+      expect(method(graph, 'Name').metadata).toMatchObject({ modifiers: ['public', 'static'], isStatic: true, returnType: 'string' });
+      expect(method(graph, 'Main').metadata?.returnType).toBe('Task<int>');
+      expect(graph.getNodes().filter((node) => node.type === 'class').map((node) => [node.name, node.metadata?.exported])).toEqual([['Program', true], ['Inner', false]]);
+      expect(entryPoints(graph)).toEqual(['Program.cs#Program.Main']);
+      expect(dead(graph)).not.toContain('Main');
+    });
+
+    it('reads the Java package, main and static imports', async () => {
+      const graph = await build({
+        'src/com/acme/App.java': 'package com.acme;\n\nimport static com.acme.Util.twice;\n\npublic class App {\n  public static void main(String[] args) { twice(2); }\n}\n',
+        'src/com/acme/Util.java': 'package com.acme;\n\npublic class Util {\n  public static int twice(int a) { return a * 2; }\n}\n',
+        'src/One.java': 'package one;\n\nclass One {}\n',
+      });
+      const packages = graph.getNodes().filter((node) => node.type === 'class').map((node) => [node.name, node.metadata?.packageName]);
+      expect(Object.fromEntries(packages)).toEqual({ App: 'com.acme', Util: 'com.acme', One: 'one' });
+      expect(entryPoints(graph)).toEqual(['src/com/acme/App.java#App.main']);
+      expect(links(graph, 'CALLS')).toEqual(['src/com/acme/App.java#App.main -> src/com/acme/Util.java#Util.twice']);
+    });
+  });
+
+  it('fits CBv2 exports in the token budget, most important first, and says they were cut', async () => {
+    const files: Record<string, string> = {};
+    for (let i = 0; i < 40; i++) files[`pkg/mod${i}.py`] = `from .core import used_everywhere\n\ndef work${i}():\n    used_everywhere()\n`;
+    files['pkg/core.py'] = 'def used_everywhere():\n    pass\n';
+    const graph = await build(files);
+    const project = { name: 'x', root: dir, language: 'python', fileCount: 41, symbolCount: 41, edgeCount: 1, createdAt: 0, updatedAt: 0 };
+    const all = { nodes: graph.getNodes(), edges: graph.getEdges(), truncated: false };
+    const cut = new ExportEngine(graph, project, dir).exportCBv2(all, 2000);
+    expect(JSON.stringify(cut).length / 4).toBeLessThanOrEqual(2000);
+    expect(cut.n.filter((node) => node[1] !== 1 && node[1] !== 0)[0][2]).toBe('used_everywhere');
+    expect(cut.truncated).toBe(true);
+
+    const whole = new ExportEngine(graph, project, dir).exportCBv2(all, 1_000_000);
+    expect(whole.n).toHaveLength(all.nodes.length);
+    expect(whole).not.toHaveProperty('truncated');
+  });
 });

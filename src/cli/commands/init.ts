@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { SQLiteStorage } from '../../storage/index.js';
-import { logger, getDbPath, getCodeBrainDir } from '../../utils/index.js';
+import { logger, getDbPath } from '../../utils/index.js';
 import { ProjectMetadata } from '../../types/models.js';
 import { DEFAULT_CONFIG } from '../../config/index.js';
 
@@ -51,7 +51,7 @@ export async function initCommand(projectRoot: string, customDbPath?: string): P
       configSaved = true; // Config already exists
     }
   } catch (error) {
-    logger.warn(`Cannot write config to project directory (${projectRoot}), using fallback location`);
+    logger.warn(`Cannot use ${configPath}, using fallback location: ${(error as Error).message}`);
   }
 
   // If project directory is not writable, save config next to database

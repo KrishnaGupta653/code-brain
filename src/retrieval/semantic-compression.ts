@@ -8,7 +8,6 @@
  */
 
 import { GraphNode, GraphEdge } from '../types/models.js';
-import { logger } from '../utils/logger.js';
 
 interface CompressionStats {
   originalNodes: number;

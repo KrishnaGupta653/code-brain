@@ -22,7 +22,7 @@ async function loadPdfParse() {
     try {
       const module: any = await import('pdf-parse');
       pdfParse = module.default || module;
-    } catch (error) {
+    } catch {
       logger.warn('pdf-parse not available, PDF text extraction disabled');
       return null;
     }

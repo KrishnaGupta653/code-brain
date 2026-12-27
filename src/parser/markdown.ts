@@ -61,7 +61,7 @@ export class MarkdownParser {
     const { frontmatter, content: mainContent } = this.extractFrontmatter(content);
 
     // Parse sections
-    const sections = this.extractSections(mainContent, filePath);
+    const sections = this.extractSections(mainContent);
 
     // Extract all code blocks
     const codeBlocks = this.extractCodeBlocks(mainContent);
@@ -120,7 +120,7 @@ export class MarkdownParser {
   /**
    * Extract sections based on headings
    */
-  private static extractSections(content: string, filePath: string): MarkdownSection[] {
+  private static extractSections(content: string): MarkdownSection[] {
     // Normalize line endings to handle Windows (\r\n) and Unix (\n)
     const normalizedContent = content.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
     const lines = normalizedContent.split('\n');

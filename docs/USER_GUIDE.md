@@ -330,7 +330,6 @@ Options:
   --focus <module>         Focus on specific module or symbol
   --max-tokens <number>    Maximum tokens for AI export
   --top <number>           Export only top N most important nodes
-  --model <model>          Target AI model (gpt-4, claude-3-opus, etc.)
 ```
 
 **Examples:**
@@ -352,9 +351,6 @@ code-brain export --format ai --focus src/auth -o auth-context.json
 
 # Top 50 most important nodes
 code-brain export --format ai --top 50 -o top-nodes.json
-
-# Target specific AI model
-code-brain export --format ai --model gpt-4 --max-tokens 8000 -o gpt4-context.json
 ```
 
 ---

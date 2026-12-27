@@ -37,6 +37,8 @@ export interface NodeFilter {
   filePattern?: RegExp;
   hasMetadata?: string[];
   minImportance?: number;
+  /** Folder, file or glob relative to the project root such as `src/api` or `src/a*`, or a dotted namespace */
+  namespace?: string;
 }
 
 export interface EdgePattern {
@@ -69,6 +71,15 @@ export interface PatternMatch {
   node: GraphNode;
   matchedEdges: GraphEdge[];
   reason: string;
+}
+
+/** Like the globs in the config, `src/`, `src/*` and `src/**` all mean everything in src. */
+function globToRegExp(glob: string): RegExp {
+  const source = glob.replace(/\\/g, '/').replace(/^\.\//, '').replace(/(.)\/\*{0,2}$/, '$1')
+    .split(/(\*\*\/|\*\*|\*|\?)/)
+    .map((part) => ({ '**/': '(?:.*/)?', '**': '.*', '*': '[^/]*', '?': '[^/]' })[part] ?? part.replace(/[.+^${}()|[\]\\]/g, '\\$&'))
+    .join('');
+  return new RegExp(`^${source}(?:/|$)`);
 }
 
 export class PatternQueryEngine {
@@ -121,7 +132,10 @@ export class PatternQueryEngine {
    * Filter nodes by node filter.
    */
   private filterNodes(nodes: GraphNode[], filter: NodeFilter): GraphNode[] {
+    const inNamespace = filter.namespace ? this.namespaceFilter(filter.namespace) : undefined;
     return nodes.filter(node => {
+      if (inNamespace && !inNamespace(node)) return false;
+
       // Type filter
       if (filter.types && !filter.types.includes(node.type)) {
         return false;
@@ -158,6 +172,18 @@ export class PatternQueryEngine {
 
       return true;
     });
+  }
+
+  private namespaceFilter(pattern: string): (node: GraphNode) => boolean {
+    const path = globToRegExp(pattern);
+    // Without a slash it may be a dotted namespace such as src.api.
+    const dotted = pattern.includes('/') ? undefined : globToRegExp(pattern.replace(/\./g, '/'));
+    // A file node is named by its path from the project root.
+    const files = new Set(this.graph.getNodes()
+      .filter(node => node.type === 'file' && path.test(node.name))
+      .map(node => node.location?.file));
+    return node => Boolean(node.location && files.has(node.location.file))
+      || Boolean(dotted && node.namespace && dotted.test(node.namespace.replace(/\./g, '/')));
   }
 
   /**
