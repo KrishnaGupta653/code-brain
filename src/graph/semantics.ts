@@ -127,7 +127,6 @@ export class SemanticAnalyzer {
       node.type,
       node.name,
       node.summary,
-      dirParts,
     );
 
     // Mark semantic role as inferred
@@ -158,7 +157,6 @@ export class SemanticAnalyzer {
     type: string,
     name: string,
     summary: string | undefined,
-    dirParts: string[],
   ): string {
     const nameLower = name.toLowerCase();
     const summaryLower = (summary || "").toLowerCase();
