@@ -10,6 +10,7 @@ import {
   ParsedParam,
   SourceSpan,
 } from '../types/models.js';
+import { addTreeFacts, parseSource } from './tree-facts.js';
 import { ParserError, logger } from '../utils/index.js';
 
 export class RustParser {
@@ -33,13 +34,9 @@ export class RustParser {
       }
       
       const parser = this.getParser();
-      const tree = parser.parse(content);
+      const tree = parseSource(parser, content);
       const root = tree.rootNode;
 
-      if (root.hasError) {
-        logger.debug(`Tree-sitter parse errors, using fallback: ${filePath}`);
-        return this.parseFallback(filePath, content);
-      }
 
       const imports: ParsedImport[] = [];
       const exports: ParsedExport[] = [];
@@ -52,7 +49,13 @@ export class RustParser {
       // Extract items (functions, structs, enums, traits, impls)
       this.extractItems(root, filePath, content, symbols, exports, entryPoints);
 
-      return {
+      // tree-sitter recovers from syntax errors, so only give up when nothing was found.
+      if (root.hasError && symbols.length === 0) {
+        logger.debug(`Tree-sitter found no symbols, using fallback: ${filePath}`);
+        return this.parseFallback(filePath, content);
+      }
+
+      return addTreeFacts({
         path: filePath,
         language: 'rust',
         hash: crypto.createHash('sha256').update(content).digest('hex'),
@@ -62,7 +65,7 @@ export class RustParser {
         entryPoints: Array.from(entryPoints).sort(),
         isTestFile: this.isTestFile(filePath, content),
         isConfigFile: filePath.endsWith('Cargo.toml'),
-      };
+      }, root);
     } catch (error) {
       throw new ParserError(`Failed to parse Rust file: ${filePath}`, error);
     }
@@ -393,8 +396,7 @@ export class RustParser {
 
   private static isTestFile(filePath: string, content: string): boolean {
     if (/_test\.rs$/.test(filePath)) return true;
-    if (/#\[test\]/.test(content)) return true;
-    if (/#\[cfg\(test\)\]/.test(content)) return true;
+    // Rust keeps unit tests inside ordinary source files, so #[test] does not mark a test file.
     return /(?:^|\/)tests?(?:\/|$)/i.test(filePath.replace(/\\/g, '/'));
   }
 

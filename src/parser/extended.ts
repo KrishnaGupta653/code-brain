@@ -151,7 +151,8 @@ function elixirCallTarget(node: Parser.SyntaxNode): string | null {
 
 function firstElixirArgument(node: Parser.SyntaxNode): string | null {
   const args = node.children.find(child => child.type === 'arguments');
-  return args?.namedChildren[0]?.text || null;
+  // `def f(x) when ...` and `def f(x)` both define f
+  return args?.namedChildren[0]?.text.replace(/[\s(,][\s\S]*$/, '') || null;
 }
 
 export class ElixirParser {

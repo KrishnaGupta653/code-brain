@@ -143,7 +143,7 @@ export class ExportEngine {
     );
 
     const importance = this.computeImportance(compressedResult);
-    let optimizedResult = this.prepareAIQueryResult(
+    const optimizedResult = this.prepareAIQueryResult(
       compressedResult,
       importance,
       top,
@@ -151,15 +151,6 @@ export class ExportEngine {
 
     // Generate module summaries for hierarchical export
     const moduleSummaries = this.generateModuleSummaries(optimizedResult, importance);
-
-    if (effectiveMaxTokens) {
-      optimizedResult = this.pruneByTokenBudget(
-        optimizedResult,
-        effectiveMaxTokens,
-        analyticsResult,
-        moduleSummaries,
-      );
-    }
 
     // Build hierarchical structure
     const hierarchicalBundle = this.buildHierarchicalExport(
@@ -181,9 +172,10 @@ export class ExportEngine {
       focus,
     };
 
+    const compact = this.shortenReferences(bundle);
     return effectiveMaxTokens
-      ? this.fitAIExportToBudget(bundle, effectiveMaxTokens)
-      : bundle;
+      ? this.fitAIExportToBudget(compact, effectiveMaxTokens)
+      : compact;
   }
 
   /**
@@ -311,71 +303,86 @@ export class ExportEngine {
     return bundle;
   }
 
+  /**
+   * Hash IDs and absolute paths are repeated on every edge and take most of the budget.
+   * Within one export, `n12` and a path relative to the project say the same thing.
+   */
+  private shortenReferences(bundle: AIExportBundle): AIExportBundle {
+    const shortIds = new Map(bundle.nodes.map((node, index) => [node.id, `n${index + 1}`]));
+    const root = `${this.projectRoot || this.projectMetadata.root}/`;
+    const shorten = (value: unknown): unknown => {
+      if (typeof value === 'string') return shortIds.get(value) ?? (value.startsWith(root) ? value.slice(root.length) : value);
+      if (Array.isArray(value)) return value.map(shorten);
+      if (value && typeof value === 'object') {
+        return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, shorten(item)]));
+      }
+      return value;
+    };
+    return shorten(bundle) as AIExportBundle;
+  }
+
   private fitAIExportToBudget(bundle: AIExportBundle, maxTokens: number): AIExportBundle {
     if (estimateTokensAccurate(bundle) <= maxTokens) {
       return bundle;
     }
 
-    const compact: AIExportBundle = structuredClone(bundle);
-
-    compact.ranking = compact.ranking?.slice(0, 25);
-    compact.evidence = compact.evidence?.slice(0, 40);
-    compact.summaries = compact.summaries.slice(0, 24);
-    compact.callChains = compact.callChains?.slice(0, 10);
-    compact.modules = compact.modules?.slice(0, 12);
-
-    if (compact.summary) {
-      compact.summary.entryPoints = compact.summary.entryPoints.slice(0, 12);
-      compact.summary.coreModules = compact.summary.coreModules.slice(0, 10);
-      compact.summary.keySymbols = compact.summary.keySymbols.slice(0, 12);
-      compact.summary.cycles = compact.summary.cycles.slice(0, 8);
-    }
-
-    if (compact.knowledge) {
-      compact.knowledge.architecture.modules = compact.knowledge.architecture.modules.slice(0, 12);
-      compact.knowledge.architecture.hotspots = compact.knowledge.architecture.hotspots.slice(0, 15);
-      compact.knowledge.architecture.dependencyCycles = compact.knowledge.architecture.dependencyCycles.slice(0, 8);
-      compact.knowledge.architecture.unresolved = compact.knowledge.architecture.unresolved.slice(0, 20);
-      compact.knowledge.architecture.entryPoints = compact.knowledge.architecture.entryPoints.slice(0, 12);
-    }
-
+    // Nodes and edges are what the reader came for. Everything here is derived from them
+    // or only useful for drawing, so it goes first.
+    const compact: AIExportBundle = {
+      ...bundle,
+      ranking: undefined,
+      layoutHints: undefined,
+      evidence: undefined,
+      knowledge: undefined,
+      callChains: undefined,
+      summaries: [],
+      modules: bundle.modules?.slice(0, 12).map((module) => ({
+        path: module.path,
+        fileCount: module.fileCount,
+        symbolCount: module.symbolCount,
+        topSymbols: module.topSymbols.map((symbol: { name: string }) => symbol.name),
+        imports: module.imports,
+      })),
+      summary: bundle.summary && {
+        ...bundle.summary,
+        entryPoints: bundle.summary.entryPoints.slice(0, 12),
+        coreModules: bundle.summary.coreModules.slice(0, 10),
+        keySymbols: [], // the nodes are already in order of importance
+        cycles: bundle.summary.cycles.slice(0, 8),
+      },
+    };
     if (estimateTokensAccurate(compact) <= maxTokens) {
       return compact;
     }
 
-    const orderedNodes = [...compact.nodes].sort((a: any, b: any) => {
-      const aImportance = typeof a.importance === "number" ? a.importance : 0;
-      const bImportance = typeof b.importance === "number" ? b.importance : 0;
-      return bImportance - aImportance;
-    });
-    const targetNodeCount = Math.max(12, Math.floor(orderedNodes.length * 0.75));
-    const selectedIds = new Set(orderedNodes.slice(0, targetNodeCount).map((node) => node.id));
-    compact.nodes = compact.nodes.filter((node) => selectedIds.has(node.id));
-    compact.edges = compact.edges.filter((edge) => selectedIds.has(edge.from) && selectedIds.has(edge.to));
-    compact.query = {
-      ...compact.query,
-      truncated: true,
-      truncationReason: "Result was compacted to fit the token budget.",
-      nodeCount: compact.nodes.length,
-      edgeCount: compact.edges.length,
-    };
-    compact.ranking = compact.ranking?.filter((rank) => selectedIds.has(rank.nodeId)).slice(0, 20);
-    compact.summaries = compact.summaries.filter((summary) => selectedIds.has(summary.id)).slice(0, 16);
-    compact.evidence = compact.evidence?.slice(0, 24);
-
-    if (compact.summary) {
-      compact.summary.keySymbols = compact.summary.keySymbols
-        .filter((symbol) => selectedIds.has(symbol.id))
-        .slice(0, 10);
+    const cut = <T>(items: T[], share: number): T[] => items.slice(0, Math.floor(items.length * share));
+    const isFile = (node: GraphNode) => node.type === 'file' || node.type === 'project';
+    const files = compact.nodes.filter(isFile);
+    const symbols = compact.nodes.filter((node) => !isFile(node));
+    let result = compact;
+    for (let share = 0.95; share > 0.005; share *= 0.9) {
+      // Trim files and symbols separately: files have the most links and would crowd out functions.
+      const nodes = [...cut(files, share), ...cut(symbols, share)];
+      const kept = new Set(nodes.map((node) => node.id));
+      const edges = compact.edges.filter((edge) => kept.has(edge.from) && kept.has(edge.to));
+      result = {
+        ...compact,
+        nodes,
+        edges,
+        modules: compact.modules && cut(compact.modules, Math.max(share, 0.3)),
+        summary: share < 0.1 ? undefined : compact.summary,
+        pathMap: this.compactPathMap(compact.pathMap, nodes as any[]),
+        query: {
+          ...compact.query,
+          truncated: true,
+          truncationReason: "Result was compacted to fit the token budget.",
+          nodeCount: nodes.length,
+          edgeCount: edges.length,
+        },
+      };
+      if (estimateTokensAccurate(result) <= maxTokens) break;
     }
-    if (compact.knowledge) {
-      compact.knowledge.architecture.hotspots = compact.knowledge.architecture.hotspots
-        .filter((hotspot) => selectedIds.has(hotspot.id))
-        .slice(0, 10);
-    }
-    compact.pathMap = this.compactPathMap(compact.pathMap, compact.nodes as any[]);
-
-    return compact;
+    return result;
   }
 
   private compactPathMap(
@@ -616,16 +623,16 @@ export class ExportEngine {
         name: node.name,
       };
 
-      if (node.fullName) compressed.fullName = node.fullName;
-      if (node.semanticPath) compressed.semanticPath = node.semanticPath;
+      // Files are identified by name; symbols need their owner, e.g. src/a.ts#Store.save
+      if (node.fullName && node.type !== 'file') compressed.fullName = node.fullName;
       if (node.semanticRole) compressed.role = node.semanticRole;
-      if (node.summary) compressed.summary = node.summary;
-      if (node.importance) compressed.importance = node.importance;
+      if (node.summary && !['Source file', 'unknown'].includes(node.summary)) compressed.summary = node.summary;
+      if (node.importance && node.importance >= 0.001) compressed.importance = node.importance;
 
       // Compress file path
       if (node.location?.file) {
         compressed.file = reversePathMap.get(node.location.file) || node.location.file;
-        compressed.line = node.location.startLine;
+        if (node.type !== 'file') compressed.line = node.location.startLine;
       } else if (node.metadata?.filePath) {
         compressed.file = reversePathMap.get(node.metadata.filePath as string) || node.metadata.filePath;
       }
@@ -640,13 +647,23 @@ export class ExportEngine {
       return compressed;
     });
 
-    // Compress edges
-    const compressedEdges = edges.map(edge => {
+    // Compress edges. Containment is already on each node (its file, and its owner in
+    // fullName), so only relationships between things need an edge.
+    const imported = new Set(edges.filter(edge => edge.type === 'IMPORTS').map(edge => `${edge.from}>${edge.to}`));
+    const seen = new Set<string>();
+    const compressedEdges = edges.filter(edge => {
+      const pair = `${edge.from}>${edge.to}`;
+      const key = `${pair}:${edge.type}`;
+      if (['DEFINES', 'OWNS', 'EXPORTS'].includes(edge.type) || seen.has(key)) return false;
+      if (edge.type === 'DEPENDS_ON' && imported.has(pair)) return false; // every import is also a dependency
+      seen.add(key);
+      return true;
+    }).map(edge => {
       const compressed: any = {
         from: edge.from,
         to: edge.to,
         type: edge.type,
-        resolved: edge.resolved,
+        ...(!edge.resolved && { resolved: false }),
       };
       
       if (edge.metadata?.resolvedViaImport) {

@@ -331,6 +331,10 @@ export function GraphStage({
   const lastAppliedLayoutRef = useRef<LayoutMode | null>(null);
   const refreshRafRef = useRef<number | null>(null);
   const prevNodeCount = useRef(0);
+  // Reads the ref when it runs: the view may have changed and destroyed the instance by then.
+  const redrawNextFrame = useCallback(() => {
+    requestAnimationFrame(() => sigmaRef.current?.refresh());
+  }, []);
   const [expandedTreePaths, setExpandedTreePaths] = useState<Set<string>>(() => new Set(['root']));
   const [clusterShowAll, setClusterShowAll] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
@@ -795,7 +799,7 @@ export function GraphStage({
       }
     }
 
-    requestAnimationFrame(() => { sigma.refresh(); });
+    redrawNextFrame();
   }, [selectedId, cameraLocked, applyFocusState, hasGraphOverlay]);
 
   // Hover effect: wired directly into Sigma events (not React state) to avoid
@@ -850,9 +854,7 @@ export function GraphStage({
     });
 
     // Use requestAnimationFrame to batch refresh and prevent flashing
-    requestAnimationFrame(() => {
-      sigma.refresh();
-    });
+    redrawNextFrame();
   }, [viewMode, vizType, nodeLookup, hasGraphOverlay, churnData]);
 
   // Search dimming effect: dim non-matching nodes as user types
@@ -874,9 +876,7 @@ export function GraphStage({
           depthScale: graph.getNodeAttribute(id, 'depthScale'),
         }));
       });
-      requestAnimationFrame(() => {
-        sigma.refresh();
-      });
+      redrawNextFrame();
       return;
     }
 
@@ -901,9 +901,7 @@ export function GraphStage({
     });
 
     // Use requestAnimationFrame to batch refresh and prevent flashing
-    requestAnimationFrame(() => {
-      sigma.refresh();
-    });
+    redrawNextFrame();
   }, [searchQuery, nodeLookup, selectedId, viewMode, hasGraphOverlay, churnData]);
 
   const overlayWasActiveRef = useRef(false);
@@ -921,7 +919,7 @@ export function GraphStage({
       if (overlayWasActiveRef.current) {
         overlayWasActiveRef.current = false;
         applyFocusState(graph, selectedId, selectedId);
-        requestAnimationFrame(() => sigma.refresh());
+        redrawNextFrame();
       }
       return;
     }
@@ -961,7 +959,7 @@ export function GraphStage({
       graph.setEdgeAttribute(edgeId, 'size', related ? 2.6 : 0.35);
     });
 
-    requestAnimationFrame(() => sigma.refresh());
+    redrawNextFrame();
   }, [
     applyFocusState,
     blastNodes,

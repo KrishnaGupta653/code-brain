@@ -184,56 +184,44 @@ export class QueryEngine {
     return fuzzy.length === 1 ? fuzzy[0] : null;
   }
 
+  /**
+   * The files and symbols a newcomer should see first: those the rest of the project
+   * uses most, with every relationship between them. Tests and data files are left out.
+   */
   getProjectOverview(maxNodes: number = 160): QueryResult {
-    const entryPoints = this.findEntryPoints();
-    const seeds = new Set<string>();
+    const all = this.graph.getNodes();
+    const testFiles = new Set(all.filter((node) => node.type === 'file' && node.metadata?.testFile).map((node) => node.location?.file));
+    const usage = new Map<string, number>();
+    for (const node of all) {
+      const users = this.graph.getIncomingEdges(node.id)
+        .filter((edge) => ['CALLS', 'IMPORTS', 'DEPENDS_ON', 'EXTENDS', 'IMPLEMENTS', 'USES', 'ENTRY_POINT'].includes(edge.type))
+        .map((edge) => edge.from);
+      usage.set(node.id, new Set(users).size);
+    }
+    const top = (types: string[], limit: number) => all
+      .filter((node) => types.includes(node.type) && !testFiles.has(node.location?.file) && !node.metadata?.configFile)
+      .sort((a, b) => usage.get(b.id)! - usage.get(a.id)! || a.name.localeCompare(b.name))
+      .slice(0, limit);
 
-    const projectNode = this.graph.getNodes().find(node => node.type === 'project');
-    if (projectNode) {
-      seeds.add(projectNode.id);
+    // A file is as important as its most-used contents, even when nothing imports it directly.
+    for (const node of all) {
+      if (node.type !== 'file') continue;
+      const contents = this.graph.getOutgoingEdges(node.id).filter((edge) => edge.type === 'DEFINES');
+      usage.set(node.id, usage.get(node.id)! + contents.reduce((sum, edge) => sum + (usage.get(edge.to) ?? 0), 0));
     }
 
-    for (const node of entryPoints) {
-      seeds.add(node.id);
-    }
-
-    for (const node of this.findByType('route', 20)) {
-      seeds.add(node.id);
-    }
-
-    for (const node of this.findByType('file', 30)) {
-      seeds.add(node.id);
-    }
-
-    if (seeds.size === 0) {
-      return { nodes: [], edges: [], truncated: false };
-    }
-
-    const collectedNodes = new Map<string, GraphNode>();
-    const collectedEdges = new Map<string, GraphEdge>();
-    let truncated = false;
-
-    for (const seedId of seeds) {
-      const result = this.findRelated(seedId, 1, maxNodes);
-      for (const node of result.nodes) {
-        if (collectedNodes.size >= maxNodes) {
-          truncated = true;
-          break;
-        }
-        collectedNodes.set(node.id, node);
-      }
-      for (const edge of result.edges) {
-        collectedEdges.set(edge.id, edge);
-      }
-      if (truncated) {
-        break;
-      }
-    }
+    const nodes = [
+      ...all.filter((node) => node.type === 'project'),
+      ...top(['file'], Math.ceil(maxNodes * 0.25)),
+      ...top(['route'], Math.ceil(maxNodes * 0.1)),
+      ...top(['class', 'interface', 'function', 'method'], maxNodes),
+    ].slice(0, maxNodes);
+    const ids = new Set(nodes.map((node) => node.id));
 
     return {
-      nodes: Array.from(collectedNodes.values()).sort((a, b) => a.type.localeCompare(b.type) || a.name.localeCompare(b.name)),
-      edges: Array.from(collectedEdges.values()).sort((a, b) => a.type.localeCompare(b.type) || a.id.localeCompare(b.id)),
-      truncated
+      nodes,
+      edges: this.graph.getEdges().filter((edge) => ids.has(edge.from) && ids.has(edge.to)),
+      truncated: nodes.length < all.length,
     };
   }
 
@@ -358,13 +346,40 @@ export class QueryEngine {
   /**
    * Find all callers of a symbol.
    */
-  findCallers(symbolName: string, maxDepth: number = 3): GraphNode[] {
-    const target = this.resolveFocus(symbolName);
-    if (!target) return [];
+  /** Every symbol with this name. Accepts `save`, `Store.save`, a full name or a node ID. */
+  findDefinitions(symbol: string): GraphNode[] {
+    const matches = this.graph.getNodes().filter((node) =>
+      !node.fullName?.startsWith('unresolved:') && !['doc', 'example', 'module'].includes(node.type) &&
+      (node.name === symbol || node.id === symbol || node.fullName === symbol || node.fullName?.endsWith(`#${symbol}`)));
+    if (matches.length > 0) return matches;
+    const closest = this.resolveFocus(symbol);
+    return closest ? [closest] : [];
+  }
+
+  /** Symbols one call away, with the lines where the calls are made. */
+  getDirectCalls(nodeId: string, direction: 'callers' | 'callees'): Array<{ node: GraphNode; lines: number[] }> {
+    const edges = direction === 'callers' ? this.graph.getIncomingEdges(nodeId) : this.graph.getOutgoingEdges(nodeId);
+    const found = new Map<string, { node: GraphNode; lines: number[] }>();
+    for (const edge of edges) {
+      if (!['CALLS', 'USES', 'TESTS'].includes(edge.type)) continue;
+      const node = this.graph.getNode(direction === 'callers' ? edge.from : edge.to);
+      if (!node) continue;
+      const entry = found.get(node.id) ?? { node, lines: [] };
+      const line = edge.sourceLocation?.[0]?.startLine;
+      if (line && !entry.lines.includes(line)) entry.lines.push(line);
+      found.set(node.id, entry);
+    }
+    return [...found.values()].sort((a, b) => (a.node.fullName || a.node.name).localeCompare(b.node.fullName || b.node.name));
+  }
+
+  /** Direct callers by default; pass a depth to include callers of callers. */
+  findCallers(symbolName: string, maxDepth: number = 0): GraphNode[] {
+    const targets = this.findDefinitions(symbolName);
+    if (targets.length === 0) return [];
 
     const callers = new Set<string>();
     const visited = new Set<string>();
-    const queue: Array<{ id: string; depth: number }> = [{ id: target.id, depth: 0 }];
+    const queue: Array<{ id: string; depth: number }> = targets.map((target) => ({ id: target.id, depth: 0 }));
     let head = 0;
 
     while (head < queue.length) {
@@ -374,7 +389,7 @@ export class QueryEngine {
 
       const incoming = this.graph.getIncomingEdges(id);
       for (const edge of incoming) {
-        if (edge.type === 'CALLS' || edge.type === 'USES') {
+        if (edge.type === 'CALLS' || edge.type === 'USES' || edge.type === 'TESTS') {
           callers.add(edge.from);
           if (depth < maxDepth) {
             queue.push({ id: edge.from, depth: depth + 1 });
@@ -392,13 +407,14 @@ export class QueryEngine {
   /**
    * Find all callees of a symbol.
    */
-  findCallees(symbolName: string, maxDepth: number = 3): GraphNode[] {
-    const target = this.resolveFocus(symbolName);
-    if (!target) return [];
+  /** Direct callees by default; pass a depth to include callees of callees. */
+  findCallees(symbolName: string, maxDepth: number = 0): GraphNode[] {
+    const targets = this.findDefinitions(symbolName);
+    if (targets.length === 0) return [];
 
     const callees = new Set<string>();
     const visited = new Set<string>();
-    const queue: Array<{ id: string; depth: number }> = [{ id: target.id, depth: 0 }];
+    const queue: Array<{ id: string; depth: number }> = targets.map((target) => ({ id: target.id, depth: 0 }));
     let head = 0;
 
     while (head < queue.length) {

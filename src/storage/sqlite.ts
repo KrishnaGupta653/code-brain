@@ -35,7 +35,22 @@ interface ProjectRow {
   updated_at: number;
 }
 
+interface ProvenanceRow {
+  node_id: string;
+  type: "parser" | "inference" | "config";
+  source_file: string;
+  source_start_col: number;
+  source_start_line: number;
+  source_end_col: number;
+  source_end_line: number;
+  source_text: string;
+  confidence: number;
+  created_at: number;
+  updated_at: number;
+}
+
 export class SQLiteStorage {
+  private provenanceByNode: Map<string, ProvenanceRow[]> | null = null;
   private db!: Database.Database;
   private sqliteVecAvailable = false;
 
@@ -327,6 +342,11 @@ export class SQLiteStorage {
         .prepare("DELETE FROM provenance WHERE project_id = ?")
         .run(projectId);
       this.db.prepare("DELETE FROM edges WHERE project_id = ?").run(projectId);
+      // Empty the search index in one pass. Otherwise the per-row delete trigger scans
+      // all of it for every node, which is quadratic on large projects.
+      this.db
+        .prepare("DELETE FROM nodes_fts WHERE node_id IN (SELECT id FROM nodes WHERE project_id = ?)")
+        .run(projectId);
       this.db.prepare("DELETE FROM nodes WHERE project_id = ?").run(projectId);
 
       const insertNode = this.db.prepare(`
@@ -400,12 +420,12 @@ export class SQLiteStorage {
           edge.provenance.updatedAt || now,
         );
 
-        this.insertProvenanceSpans(
-          insertProv,
-          projectId,
-          edge.id,
-          edge.provenance,
-        );
+        // Nodes already store their source text; repeating it on every edge that points at
+        // them multiplies the database size.
+        this.insertProvenanceSpans(insertProv, projectId, edge.id, {
+          ...edge.provenance,
+          source: edge.provenance.source.map((source) => ({ ...source, text: undefined })),
+        });
       }
     });
 
@@ -414,6 +434,10 @@ export class SQLiteStorage {
 
   loadGraph(projectRoot: string): GraphModel {
     const projectId = this.getProjectId(projectRoot);
+    return this.withAllProvenance(projectId, () => this.readGraph(projectId));
+  }
+
+  private readGraph(projectId: string): GraphModel {
     const graph = new GraphModel();
 
     const nodes = this.db
@@ -1501,22 +1525,33 @@ export class SQLiteStorage {
     }
   }
 
-  private getSourceSpans(nodeId: string, projectId: string): SourceSpan[] {
-    const rows = this.db
-      .prepare(
-        `SELECT source_file, source_start_col, source_start_line, source_end_col, source_end_line, source_text
-         FROM provenance WHERE project_id = ? AND node_id = ?`,
-      )
-      .all(projectId, nodeId) as Array<{
-      source_file: string;
-      source_start_col: number;
-      source_start_line: number;
-      source_end_col: number;
-      source_end_line: number;
-      source_text: string;
-    }>;
+  /** Rows for one node or edge, from the bulk map while a whole graph is loading. */
+  private provenanceRows(nodeId: string, projectId: string): ProvenanceRow[] {
+    if (this.provenanceByNode) return this.provenanceByNode.get(nodeId) ?? [];
+    return this.db
+      .prepare("SELECT * FROM provenance WHERE project_id = ? AND node_id = ?")
+      .all(projectId, nodeId) as ProvenanceRow[];
+  }
 
-    return rows.map((row) => ({
+  /** One query for the whole project instead of three for every node and edge. */
+  private withAllProvenance<T>(projectId: string, load: () => T): T {
+    const byNode = new Map<string, ProvenanceRow[]>();
+    const rows = this.db.prepare("SELECT * FROM provenance WHERE project_id = ?").iterate(projectId) as Iterable<ProvenanceRow>;
+    for (const row of rows) {
+      const existing = byNode.get(row.node_id);
+      if (existing) existing.push(row);
+      else byNode.set(row.node_id, [row]);
+    }
+    this.provenanceByNode = byNode;
+    try {
+      return load();
+    } finally {
+      this.provenanceByNode = null;
+    }
+  }
+
+  private getSourceSpans(nodeId: string, projectId: string): SourceSpan[] {
+    return this.provenanceRows(nodeId, projectId).map((row) => ({
       file: row.source_file,
       startLine: row.source_start_line,
       endLine: row.source_end_line,
@@ -1532,19 +1567,7 @@ export class SQLiteStorage {
     fallbackCreatedAt: number,
     fallbackUpdatedAt: number,
   ): ProvenanceRecord {
-    const rows = this.db
-      .prepare(
-        `SELECT type, confidence, created_at, updated_at
-         FROM provenance WHERE project_id = ? AND node_id = ? LIMIT 1`,
-      )
-      .all(projectId, nodeId) as Array<{
-      type: "parser" | "inference" | "config";
-      confidence: number;
-      created_at: number;
-      updated_at: number;
-    }>;
-
-    const row = rows[0];
+    const row = this.provenanceRows(nodeId, projectId)[0];
     return {
       nodeId,
       type: row?.type || "parser",

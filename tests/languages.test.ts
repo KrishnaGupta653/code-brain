@@ -1,0 +1,138 @@
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { GraphBuilder, GraphModel } from '../src/graph/index';
+import { ExportEngine } from '../src/retrieval/export';
+import { QueryEngine } from '../src/retrieval/query';
+import { Parser } from '../src/parser/index';
+
+/** Every language should produce a connected map: calls between symbols and links between files. */
+describe('Cross-file links by language', () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'code-brain-lang-'));
+  });
+
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const build = async (files: Record<string, string>) => {
+    for (const [name, content] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+      fs.writeFileSync(path.join(dir, name), content);
+    }
+    return new GraphBuilder().buildFromRepository(dir, ['**'], []);
+  };
+  const links = (graph: GraphModel, type: string) => graph.getEdges()
+    .filter((edge) => edge.type === type)
+    .map((edge) => [edge.from, edge.to].map((id) => {
+      const node = graph.getNode(id)!;
+      return node.type === 'file' || node.type === 'module' ? node.name : node.fullName;
+    }).join(' -> '));
+
+  const cases: Array<[string, Record<string, string>, string[], string[]]> = [
+    ['Python', {
+      'app/main.py': 'from .store import Store\nfrom . import util\nimport os\n\n@route\ndef handler():\n    s = Store()\n    util.log()\n    os.log()\n    return s.save_all()\n',
+      'app/store.py': 'class Base:\n    def close_all(self):\n        pass\n\nclass Store(Base):\n    @property\n    def path(self):\n        return self.save_all()\n    def save_all(self):\n        super().close_all()\n',
+      'app/util.py': 'def log():\n    pass\n',
+    }, [
+      'app/main.py#handler -> app/store.py#Store',
+      'app/main.py#handler -> app/store.py#Store.save_all',
+      'app/main.py#handler -> app/util.py#log',
+      'app/store.py#Store.path -> app/store.py#Store.save_all',
+      'app/store.py#Store.save_all -> app/store.py#Base.close_all',
+    ], ['app/main.py -> app/store.py', 'app/main.py -> app/util.py']],
+    ['Go', {
+      'go.mod': 'module example.com/shop\n',
+      'main.go': 'package main\n\nimport (\n\t"fmt"\n\t"example.com/shop/cart"\n)\n\nfunc main() {\n\tfmt.Total()\n\tcart.Total()\n}\n',
+      'cart/cart.go': 'package cart\n\ntype Cart struct{}\n\nfunc Total() int { return helper() }\n\nfunc (c *Cart) Sum() int { return c.each() }\n\nfunc (c *Cart) each() int { return 0 }\n',
+      'cart/helper.go': 'package cart\n\nfunc helper() int { return 1 }\n',
+    }, [
+      'cart/cart.go#Cart.Sum -> cart/cart.go#Cart.each',
+      'cart/cart.go#Total -> cart/helper.go#helper',
+      'main.go#main -> cart/cart.go#Total',
+    ], ['main.go -> cart/cart.go']],
+    ['Java', {
+      'src/com/acme/App.java': 'package com.acme;\n\nimport com.acme.db.Repo;\nimport java.util.List;\n\npublic class App {\n  void start() {\n    prepare();\n    new Repo().loadAll();\n  }\n  void prepare() {}\n}\n',
+      'src/com/acme/db/Repo.java': 'package com.acme.db;\n\npublic class Repo {\n  public void loadAll() {}\n}\n',
+    }, [
+      'src/com/acme/App.java#App.start -> src/com/acme/App.java#App.prepare',
+      'src/com/acme/App.java#App.start -> src/com/acme/db/Repo.java#Repo',
+      'src/com/acme/App.java#App.start -> src/com/acme/db/Repo.java#Repo.loadAll',
+    ], ['src/com/acme/App.java -> src/com/acme/db/Repo.java']],
+    ['Rust', {
+      'Cargo.toml': '[package]\nname = "shop"\n',
+      'src/main.rs': 'mod store;\nuse crate::store::Store;\n\nfn main() {\n    let s = Store::create();\n    s.flush_all();\n}\n',
+      'src/store.rs': 'pub struct Store;\n\nimpl Store {\n    pub fn create() -> Store { Store }\n    pub fn flush_all(&self) { self.sync() }\n    fn sync(&self) {}\n}\n',
+    }, [
+      'src/main.rs#main -> src/store.rs#Store.create',
+      'src/main.rs#main -> src/store.rs#Store.flush_all',
+      'src/store.rs#Store.flush_all -> src/store.rs#Store.sync',
+    ], ['src/main.rs -> src/store.rs']],
+    ['C', {
+      'main.c': '#include "util.h"\n#include <stdio.h>\n\nint main(void) {\n  return add(1, 2);\n}\n',
+      'util.h': 'int add(int a, int b);\n',
+      'util.c': '#include "util.h"\n\nint add(int a, int b) {\n  return a + b;\n}\n',
+    }, ['main.c#main -> util.c#add'], ['main.c -> util.h', 'util.c -> util.h']],
+    ['Ruby', {
+      'lib/app.rb': "require_relative 'store'\n\nclass App\n  def run_all\n    Store.new.persist\n    finish\n  end\n\n  def finish\n  end\nend\n",
+      'lib/store.rb': 'class Store\n  def persist\n  end\nend\n',
+    }, [
+      'lib/app.rb#App.run_all -> lib/app.rb#App.finish',
+      'lib/app.rb#App.run_all -> lib/store.rb#Store',
+      'lib/app.rb#App.run_all -> lib/store.rb#Store.persist',
+    ], ['lib/app.rb -> lib/store.rb']],
+    ['PHP', {
+      'src/App.php': '<?php\nnamespace Acme;\nuse Acme\\Db\\Repo;\n\nclass App {\n  function start() {\n    $this->prepare();\n    Repo::loadAll();\n  }\n  function prepare() {}\n}\n',
+      'src/Db/Repo.php': '<?php\nnamespace Acme\\Db;\n\nclass Repo {\n  static function loadAll() {}\n}\n',
+    }, [
+      'src/App.php#App.start -> src/App.php#App.prepare',
+      'src/App.php#App.start -> src/Db/Repo.php#Repo.loadAll',
+    ], ['src/App.php -> src/Db/Repo.php']],
+    ['C#', {
+      'App.cs': 'using System;\n\nclass App {\n  void Start() {\n    Prepare();\n    new Repo().LoadAll();\n  }\n  void Prepare() {}\n}\n',
+      'Repo.cs': 'public class Repo {\n  public void LoadAll() {}\n}\n',
+    }, ['App.cs#App.Start -> App.cs#App.Prepare', 'App.cs#App.Start -> Repo.cs#Repo', 'App.cs#App.Start -> Repo.cs#Repo.LoadAll'], []],
+  ];
+
+  it.each(cases)('%s', async (_language, files, calls, imports) => {
+    const graph = await build(files);
+    expect(links(graph, 'CALLS').sort()).toEqual(calls);
+    const fileNames = new Set(graph.getNodes().filter((node) => node.type === 'file').map((node) => node.name));
+    expect([...new Set(links(graph, 'IMPORTS'))].filter((link) => fileNames.has(link.split(' -> ')[1])).sort()).toEqual(imports);
+  });
+
+  it('leaves ambiguous calls unresolved instead of guessing', async () => {
+    const graph = await build({
+      'a.py': 'class A:\n    def render(self):\n        pass\n',
+      'b.py': 'class B:\n    def render(self):\n        pass\n',
+      'sub/c.py': 'def go(x):\n    x.render()\n',
+    });
+    expect(links(graph, 'CALLS')).toEqual([]);
+  });
+
+  it('parses files over 32 KB and files with syntax errors', async () => {
+    const big = `${'# padding line\n'.repeat(3000)}def big():\n    pass\n`;
+    fs.writeFileSync(path.join(dir, 'big.py'), big);
+    fs.writeFileSync(path.join(dir, 'broken.py'), 'def fine():\n    pass\n\ndef broken(:\n');
+    expect(Parser.parseFile(path.join(dir, 'big.py')).symbols.map((symbol) => symbol.name)).toEqual(['big']);
+    expect(Parser.parseFile(path.join(dir, 'broken.py')).symbols.map((symbol) => symbol.name)).toContain('fine');
+  });
+
+  it('fits AI exports in the token budget with functions and the calls between them', async () => {
+    const files: Record<string, string> = {};
+    for (let i = 0; i < 40; i++) {
+      files[`pkg/mod${i}.py`] = `from .mod${(i + 1) % 40} import work${(i + 1) % 40}\n\ndef work${i}():\n    work${(i + 1) % 40}()\n`;
+    }
+    const graph = await build(files);
+    const project = { name: 'x', root: dir, language: 'python', fileCount: 40, symbolCount: 40, edgeCount: 1, createdAt: 0, updatedAt: 0 };
+    const bundle = new ExportEngine(graph, project, dir).exportForAI(new QueryEngine(graph).getProjectOverview(), undefined, undefined, 2000);
+    const json = JSON.stringify(bundle);
+    expect(json.length / 4).toBeLessThanOrEqual(2000);
+    expect(json).not.toContain(`${dir}/pkg`);
+    expect(bundle.nodes.some((node) => node.type === 'function')).toBe(true);
+    expect(bundle.edges.some((edge) => edge.type === 'CALLS')).toBe(true);
+  });
+});

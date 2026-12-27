@@ -11,6 +11,7 @@ import {
   ParsedParam,
   SourceSpan,
 } from '../types/models.js';
+import { addTreeFacts, parseSource } from './tree-facts.js';
 import { ParserError, logger } from '../utils/index.js';
 
 export class JavaParser {
@@ -35,14 +36,9 @@ export class JavaParser {
       }
       
       const parser = this.getParser();
-      const tree = parser.parse(content);
+      const tree = parseSource(parser, content);
       const root = tree.rootNode;
 
-      // Check for parse errors
-      if (root.hasError) {
-        logger.debug(`Tree-sitter parse errors, using fallback: ${filePath}`);
-        return this.parseFallback(filePath, content);
-      }
 
       const imports: ParsedImport[] = [];
       const exports: ParsedExport[] = [];
@@ -122,7 +118,13 @@ export class JavaParser {
         }
       }
 
-      return {
+      // tree-sitter recovers from syntax errors, so only give up when nothing was found.
+      if (root.hasError && symbols.length === 0) {
+        logger.debug(`Tree-sitter found no symbols, using fallback: ${filePath}`);
+        return this.parseFallback(filePath, content);
+      }
+
+      return addTreeFacts({
         path: filePath,
         language: 'java',
         hash: crypto.createHash('sha256').update(content).digest('hex'),
@@ -132,7 +134,7 @@ export class JavaParser {
         entryPoints: Array.from(entryPoints).sort(),
         isTestFile: this.isTestFile(filePath, content),
         isConfigFile: false,
-      };
+      }, root);
     } catch (error) {
       throw new ParserError(`Failed to parse Java file: ${filePath}`, error);
     }

@@ -77,9 +77,8 @@ export async function exportCommand(
       }
     } else {
       queryResult = queryEngine.getProjectOverview(
-        config.maxTokensExport
-          ? Math.max(80, Math.floor(config.maxTokensExport / 60))
-          : 160,
+        // Roughly 25 tokens per symbol; the exporter trims to the exact budget.
+        Math.max(80, Math.min(2000, Math.floor((maxTokens || config.maxTokensExport || 4000) / 25))),
       );
     }
 

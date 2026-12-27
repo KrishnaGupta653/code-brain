@@ -10,6 +10,7 @@ import {
   ParsedParam,
   SourceSpan,
 } from '../types/models.js';
+import { addTreeFacts, parseSource } from './tree-facts.js';
 import { ParserError, logger } from '../utils/index.js';
 
 // Python framework decorator mappings
@@ -56,13 +57,9 @@ export class PythonParser {
       }
       
       const parser = this.getParser();
-      const tree = parser.parse(content);
+      const tree = parseSource(parser, content);
       const root = tree.rootNode;
 
-      if (root.hasError) {
-        logger.debug(`Tree-sitter parse errors, using fallback: ${filePath}`);
-        return this.parseFallback(filePath, content);
-      }
 
       const imports: ParsedImport[] = [];
       const exports: ParsedExport[] = [];
@@ -75,7 +72,13 @@ export class PythonParser {
       // Extract top-level definitions
       this.extractDefinitions(filePath, root, content, symbols, exports, entryPoints);
 
-      return {
+      // tree-sitter recovers from syntax errors, so only give up when nothing was found.
+      if (root.hasError && symbols.length === 0) {
+        logger.debug(`Tree-sitter found no symbols, using fallback: ${filePath}`);
+        return this.parseFallback(filePath, content);
+      }
+
+      return addTreeFacts({
         path: filePath,
         language: 'python',
         hash: crypto.createHash('sha256').update(content).digest('hex'),
@@ -85,7 +88,7 @@ export class PythonParser {
         entryPoints: Array.from(entryPoints).sort(),
         isTestFile: this.isTestFile(filePath, content),
         isConfigFile: this.isConfigFile(filePath),
-      };
+      }, root);
     } catch (error) {
       throw new ParserError(`Failed to parse Python file: ${filePath}`, error);
     }
@@ -136,7 +139,8 @@ export class PythonParser {
     exports: ParsedExport[],
     entryPoints: Set<string>
   ): void {
-    for (const node of root.children) {
+    for (const child of root.children) {
+      const node = this.undecorated(child);
       if (node.type === 'function_definition') {
         this.extractFunction(filePath, node, content, symbols, exports, entryPoints);
       } else if (node.type === 'class_definition') {
@@ -246,7 +250,7 @@ export class PythonParser {
     symbols: ParsedSymbol[],
     className: string
   ): void {
-    const methodNodes = bodyNode.children.filter(n => n.type === 'function_definition');
+    const methodNodes = bodyNode.children.map(n => this.undecorated(n)).filter(n => n.type === 'function_definition');
     
     for (const methodNode of methodNodes) {
       const nameNode = methodNode.childForFieldName('name');
@@ -300,9 +304,14 @@ export class PythonParser {
     });
   }
 
+  /** `@decorator def f()` wraps the definition in another node. */
+  private static undecorated(node: Parser.SyntaxNode): Parser.SyntaxNode {
+    return node.type === 'decorated_definition' ? node.childForFieldName('definition') ?? node : node;
+  }
+
   private static extractDecorators(node: Parser.SyntaxNode): string[] {
     const decorators: string[] = [];
-    const decoratorNodes = node.children.filter(n => n.type === 'decorator');
+    const decoratorNodes = (node.parent?.type === 'decorated_definition' ? node.parent : node).children.filter(n => n.type === 'decorator');
     for (const decoratorNode of decoratorNodes) {
       decorators.push(decoratorNode.text);
     }
@@ -402,8 +411,7 @@ export class PythonParser {
   private static isTestFile(filePath: string, content: string): boolean {
     if (/test_.*\.py$/.test(filePath)) return true;
     if (/_test\.py$/.test(filePath)) return true;
-    if (/\bpytest\b/.test(content)) return true;
-    if (/\bunittest\b/.test(content)) return true;
+    if (/^\s*(import|from)\s+(pytest|unittest)\b/m.test(content)) return true;
     return /(?:^|\/)tests?(?:\/|$)/i.test(filePath.replace(/\\/g, '/'));
   }
 

@@ -493,13 +493,13 @@ export async function createGraphServer(
 
   const storage = new SQLiteStorage(getDbPath(resolvedProjectRoot));
   
-  // Use lazy loading for large projects (> 20000 nodes). Lazy loading drops function
+  // Use lazy loading for large projects (> 150000 nodes). Lazy loading drops function
   // nodes, so dead-code, duplicate and health results are only complete without it.
   // This prevents OOM errors and speeds up server startup
   const projectId = storage.getProjectId(resolvedProjectRoot);
   const nodeCountResult = storage['db'].prepare('SELECT COUNT(*) as count FROM nodes WHERE project_id = ?').get(projectId) as { count: number } | undefined;
   const nodeCount = nodeCountResult?.count ?? 0;
-  const useLazyLoading = nodeCount > 20000;
+  const useLazyLoading = nodeCount > 150000;
   
   let graph: ReturnType<typeof storage.loadGraph>;
   if (useLazyLoading) {
@@ -536,12 +536,17 @@ export async function createGraphServer(
     },
   }));
 
+  // Reads every source file, and three endpoints need it, so scan once per loaded graph.
+  let securityIssues: SecurityIssue[] | null = null;
+  const getSecurityIssues = () => (securityIssues ??= scanSecurityIssues(activeProjectRoot, graph));
+
   const activateGraph = (
     nextGraph: ReturnType<typeof storage.loadGraph>,
     nextRoot: string,
     nextRankingScores?: RankingScore[],
   ) => {
     graph = nextGraph;
+    securityIssues = null;
     activeProjectRoot = nextRoot;
     graphStats = graph.getStats();
     analytics = computeAnalytics(graph, activeProjectRoot);
@@ -589,7 +594,8 @@ export async function createGraphServer(
       fullName: node.fullName,
       summary: node.summary || "unknown",
       file: node.location?.file || "unknown",
-      metadata: node.metadata || {},
+      // The project node's metadata lists every node in build order: megabytes the UI never reads.
+      metadata: node.type === "project" ? {} : node.metadata || {},
       location: node.location ? stripSourceText(node.location) : undefined,
       vscodeUri: toVsCodeUri(node.location),
       rank: rankingByNode.get(node.id),
@@ -782,15 +788,23 @@ export async function createGraphServer(
           : node);
 
       const nodeIds = new Set(fileNodes.map(n => n.id));
-      const edges = graph.getEdges()
-        .filter(edge => nodeIds.has(edge.from) && nodeIds.has(edge.to))
-        .map(edge => ({
-          id: edge.id,
-          from: edge.from,
-          to: edge.to,
-          type: edge.type,
-          resolved: edge.resolved,
-        }));
+      const fileIdByPath = new Map(fileNodes.filter((n) => n.type === 'file').map((n) => [n.file, n.id]));
+      const edges: Array<{ id: string; from: string; to: string; type: string; resolved: boolean }> = [];
+      const callLinks = new Set<string>();
+      for (const edge of graph.getEdges()) {
+        if (nodeIds.has(edge.from) && nodeIds.has(edge.to)) {
+          edges.push({ id: edge.id, from: edge.from, to: edge.to, type: edge.type, resolved: edge.resolved });
+        } else if (edge.type === 'CALLS' || edge.type === 'TESTS') {
+          // Functions are not sent at this level, so show their calls as links between files.
+          // Languages like Go and Java often have no other link inside a package.
+          const from = fileIdByPath.get(graph.getNode(edge.from)?.location?.file ?? '');
+          const to = fileIdByPath.get(graph.getNode(edge.to)?.location?.file ?? '');
+          const id = `calls:${from}:${to}`;
+          if (!from || !to || from === to || callLinks.has(id)) continue;
+          callLinks.add(id);
+          edges.push({ id, from, to, type: edge.type, resolved: true });
+        }
+      }
 
       res.json({
         nodes: fileNodes,
@@ -1684,7 +1698,7 @@ export async function createGraphServer(
   // Security signal endpoint: lightweight static checks inspired by CodeFlow's browser scanner.
   app.get('/api/analyze/security', (_req, res) => {
     try {
-      const issues = scanSecurityIssues(activeProjectRoot, graph);
+      const issues = getSecurityIssues();
       const bySeverity = issues.reduce<Record<string, number>>((acc, issue) => {
         acc[issue.severity] = (acc[issue.severity] || 0) + 1;
         return acc;
@@ -1848,7 +1862,7 @@ export async function createGraphServer(
       const edges = graph.getEdges();
       const fnNodes = nodes.filter(n => n.type === 'function' || n.type === 'method');
       const deadNodes = fnNodes.filter(n => n.metadata?.isDead === true);
-      const secIssues = scanSecurityIssues(activeProjectRoot, graph);
+      const secIssues = getSecurityIssues();
       const cycles = analytics.cycles || [];
       let score = 100;
       const deadPct = fnNodes.length > 0 ? (deadNodes.length / fnNodes.length) * 100 : 0;
@@ -1897,7 +1911,7 @@ export async function createGraphServer(
       const edges = graph.getEdges();
       const fnNodes = nodes.filter(n => n.type === 'function' || n.type === 'method');
       const deadNodes = fnNodes.filter(n => n.metadata?.isDead === true);
-      const secIssues = scanSecurityIssues(activeProjectRoot, graph);
+      const secIssues = getSecurityIssues();
       const cycles = analytics.cycles || [];
       const suggestions: Array<{
         priority: 'critical' | 'high' | 'medium' | 'low';

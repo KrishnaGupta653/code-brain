@@ -143,6 +143,9 @@ export class GraphAnalytics {
     if (N === 0) return new Map();
 
     const scores = new Map<string, number>(nodes.map(n => [n.id, 1 / N]));
+    const edges = this.graph.getEdges();
+    const outDegree = new Map<string, number>();
+    for (const edge of edges) outDegree.set(edge.from, (outDegree.get(edge.from) ?? 0) + 1);
     const next = new Map<string, number>();
 
     for (let iter = 0; iter < iterations; iter++) {
@@ -152,14 +155,14 @@ export class GraphAnalytics {
       // Dangling node mass: nodes with no outgoing edges distribute their mass uniformly
       let danglingMass = 0;
       for (const n of nodes) {
-        if (this.graph.getOutgoingEdges(n.id).length === 0) {
+        if (!outDegree.has(n.id)) {
           danglingMass += scores.get(n.id) ?? 0;
         }
       }
       const danglingContrib = damping * danglingMass / N;
 
-      for (const edge of this.graph.getEdges()) {
-        const outDeg = Math.max(1, this.graph.getOutgoingEdges(edge.from).length);
+      for (const edge of edges) {
+        const outDeg = outDegree.get(edge.from)!;
         const contrib = damping * (scores.get(edge.from) ?? 0) / outDeg;
         next.set(edge.to, (next.get(edge.to) ?? 0) + contrib);
       }
@@ -187,37 +190,43 @@ export class GraphAnalytics {
     const sccs: string[][] = [];
     let idx = 0;
 
-    const strongconnect = (v: string): void => {
-      index.set(v, idx);
-      lowlink.set(v, idx);
-      idx++;
-      stack.push(v);
-      onStack.add(v);
-
-      for (const edge of this.graph.getOutgoingEdges(v)) {
-        const w = edge.to;
-        if (!index.has(w)) {
-          strongconnect(w);
-          lowlink.set(v, Math.min(lowlink.get(v)!, lowlink.get(w)!));
-        } else if (onStack.has(w)) {
-          lowlink.set(v, Math.min(lowlink.get(v)!, index.get(w)!));
+    // Iterative: call chains in large projects are deep enough to overflow the stack.
+    const visit = (root: string): void => {
+      const work: Array<{ v: string; edges: string[]; next: number }> = [];
+      const enter = (v: string) => {
+        index.set(v, idx);
+        lowlink.set(v, idx++);
+        stack.push(v);
+        onStack.add(v);
+        work.push({ v, edges: this.graph.getOutgoingEdges(v).map(e => e.to), next: 0 });
+      };
+      enter(root);
+      while (work.length > 0) {
+        const frame = work[work.length - 1];
+        if (frame.next < frame.edges.length) {
+          const w = frame.edges[frame.next++];
+          if (!index.has(w)) enter(w);
+          else if (onStack.has(w)) lowlink.set(frame.v, Math.min(lowlink.get(frame.v)!, index.get(w)!));
+          continue;
         }
-      }
-
-      if (lowlink.get(v) === index.get(v)) {
-        const scc: string[] = [];
-        let w: string;
-        do {
-          w = stack.pop()!;
-          onStack.delete(w);
-          scc.push(w);
-        } while (w !== v);
-        if (scc.length > 1) sccs.push(scc);
+        work.pop();
+        const parent = work[work.length - 1];
+        if (parent) lowlink.set(parent.v, Math.min(lowlink.get(parent.v)!, lowlink.get(frame.v)!));
+        if (lowlink.get(frame.v) === index.get(frame.v)) {
+          const scc: string[] = [];
+          let w: string;
+          do {
+            w = stack.pop()!;
+            onStack.delete(w);
+            scc.push(w);
+          } while (w !== frame.v);
+          if (scc.length > 1) sccs.push(scc);
+        }
       }
     };
 
     for (const node of this.graph.getNodes()) {
-      if (!index.has(node.id)) strongconnect(node.id);
+      if (!index.has(node.id)) visit(node.id);
     }
     return sccs;
   }
@@ -282,18 +291,18 @@ export class GraphAnalytics {
       nodes.map(n => [n.id, this.graph.getOutgoingEdges(n.id).map(e => e.to)]),
     );
 
-    // Use all nodes as sources for graphs < 5000 nodes
-    // For larger graphs, sample top-30% by PageRank as sources
-    const sources = nodes.length < 5000
+    // Exact on small graphs; larger ones sample the highest-ranked nodes so the cost
+    // grows with project size instead of its square.
+    const MAX_SOURCES = 1000;
+    const sources = nodes.length <= MAX_SOURCES
       ? nodes
-      : [...nodes].sort((a, b) => (pageRankScores.get(b.id) ?? 0) - (pageRankScores.get(a.id) ?? 0))
-          .slice(0, Math.ceil(nodes.length * 0.3));
+      : [...nodes].sort((a, b) => (pageRankScores.get(b.id) ?? 0) - (pageRankScores.get(a.id) ?? 0)).slice(0, MAX_SOURCES);
 
     for (const s of sources) {
       const stack: string[] = [];
-      const pred = new Map<string, string[]>(nodes.map(n => [n.id, []]));
-      const sigma = new Map<string, number>(nodes.map(n => [n.id, 0]));
-      const dist = new Map<string, number>(nodes.map(n => [n.id, -1]));
+      const pred = new Map<string, string[]>([[s.id, []]]);
+      const sigma = new Map<string, number>();
+      const dist = new Map<string, number>();
       sigma.set(s.id, 1);
       dist.set(s.id, 0);
 
@@ -302,30 +311,32 @@ export class GraphAnalytics {
       while (head < queue.length) {
         const v = queue[head++];
         stack.push(v);
-        for (const w of successors.get(v)!) {
-          if (dist.get(w) === -1) {
+        for (const w of successors.get(v) ?? []) {
+          if (!dist.has(w)) {
             queue.push(w);
+            pred.set(w, []);
             dist.set(w, dist.get(v)! + 1);
           }
           if (dist.get(w) === dist.get(v)! + 1) {
-            sigma.set(w, sigma.get(w)! + sigma.get(v)!);
+            sigma.set(w, (sigma.get(w) ?? 0) + sigma.get(v)!);
             pred.get(w)!.push(v);
           }
         }
       }
 
-      const delta = new Map<string, number>(nodes.map(n => [n.id, 0]));
+      const delta = new Map<string, number>();
       while (stack.length > 0) {
         const w = stack.pop()!;
         for (const v of pred.get(w)!) {
-          delta.set(v, delta.get(v)! + (sigma.get(v)! / sigma.get(w)!) * (1 + delta.get(w)!));
+          delta.set(v, (delta.get(v) ?? 0) + (sigma.get(v)! / sigma.get(w)!) * (1 + (delta.get(w) ?? 0)));
         }
-        if (w !== s.id) betweenness.set(w, betweenness.get(w)! + delta.get(w)!);
+        if (w !== s.id) betweenness.set(w, (betweenness.get(w) ?? 0) + (delta.get(w) ?? 0));
       }
     }
 
     // Normalize and mark top-15% as bridges
-    const maxBetweenness = Math.max(...betweenness.values(), 1);
+    let maxBetweenness = 1;
+    for (const value of betweenness.values()) maxBetweenness = Math.max(maxBetweenness, value);
     betweenness.forEach((v, k) => betweenness.set(k, v / maxBetweenness));
     const threshold = 0.85;
     return new Set([...betweenness.entries()].filter(([, v]) => v >= threshold).map(([k]) => k));

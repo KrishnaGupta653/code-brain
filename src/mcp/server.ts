@@ -5,6 +5,7 @@ import {
   ListToolsRequestSchema,
   Tool,
 } from '@modelcontextprotocol/sdk/types.js';
+import path from 'path';
 import { z } from 'zod';
 import { SQLiteStorage } from '../storage/sqlite.js';
 import { ExportEngine } from '../retrieval/export.js';
@@ -13,54 +14,54 @@ import { ImpactTracer } from '../retrieval/impact-tracer.js';
 import { PatternQueryEngine } from '../retrieval/pattern-query.js';
 import { InvariantDetector } from '../graph/invariants.js';
 import { ContextAssembler } from '../retrieval/context-assembler.js';
-import { QueryResult } from '../types/models.js';
+import { GraphNode, QueryResult } from '../types/models.js';
 import { getDbPath, logger, normalizeProjectRoot } from '../utils/index.js';
 
 // Zod schemas for tool inputs
 const GetGraphExportSchema = z.object({
-  project_path: z.string().min(1, 'Project path is required'),
+  project_path: z.string().min(1, 'Project path is required').default(() => process.cwd()),
   focus: z.string().optional(),
   max_tokens: z.number().int().positive().optional().default(100000),
   model: z.string().optional().default('gpt-4'),
 });
 
 const GetGraphExportCBv2Schema = z.object({
-  project_path: z.string().min(1, 'Project path is required'),
+  project_path: z.string().min(1, 'Project path is required').default(() => process.cwd()),
   focus: z.string().optional(),
   max_tokens: z.number().int().positive().optional().default(100000),
 });
 
 const SearchSymbolsSchema = z.object({
-  project_path: z.string().min(1, 'Project path is required'),
+  project_path: z.string().min(1, 'Project path is required').default(() => process.cwd()),
   query: z.string().min(1, 'Query is required'),
   limit: z.number().int().positive().optional().default(20),
 });
 
 const FindCallersSchema = z.object({
-  project_path: z.string().min(1, 'Project path is required'),
+  project_path: z.string().min(1, 'Project path is required').default(() => process.cwd()),
   symbol: z.string().min(1, 'Symbol name is required'),
 });
 
 const FindCalleesSchema = z.object({
-  project_path: z.string().min(1, 'Project path is required'),
+  project_path: z.string().min(1, 'Project path is required').default(() => process.cwd()),
   symbol: z.string().min(1, 'Symbol name is required'),
 });
 
 const DetectCyclesSchema = z.object({
-  project_path: z.string().min(1, 'Project path is required'),
+  project_path: z.string().min(1, 'Project path is required').default(() => process.cwd()),
 });
 
 const FindDeadExportsSchema = z.object({
-  project_path: z.string().min(1, 'Project path is required'),
+  project_path: z.string().min(1, 'Project path is required').default(() => process.cwd()),
 });
 
 const AnalyzeImpactSchema = z.object({
-  project_path: z.string().min(1, 'Project path is required'),
+  project_path: z.string().min(1, 'Project path is required').default(() => process.cwd()),
   symbol: z.string().min(1, 'Symbol name is required'),
 });
 
 const SemanticSearchSchema = z.object({
-  project_path: z.string().min(1, 'Project path is required'),
+  project_path: z.string().min(1, 'Project path is required').default(() => process.cwd()),
   query: z.string().min(1, 'Query is required'),
   limit: z.number().int().positive().optional().default(20),
   hybrid: z.boolean().optional().default(true),
@@ -75,6 +76,17 @@ type DetectCyclesInput = z.infer<typeof DetectCyclesSchema>;
 type FindDeadExportsInput = z.infer<typeof FindDeadExportsSchema>;
 type AnalyzeImpactInput = z.infer<typeof AnalyzeImpactSchema>;
 type SemanticSearchInput = z.infer<typeof SemanticSearchSchema>;
+
+/** What an assistant needs to refer to a symbol and open it: a unique name, its kind and where it is. */
+function describeNode(node: GraphNode, projectRoot: string) {
+  const file = node.location?.file && path.relative(normalizeProjectRoot(projectRoot), node.location.file);
+  return {
+    name: node.type === 'file' ? node.name : node.fullName || node.name,
+    type: node.type,
+    ...(file && { at: node.type === 'file' ? file : `${file}:${node.location!.startLine}-${node.location!.endLine}` }),
+    ...(node.summary && !['unknown', 'Source file'].includes(node.summary) && { summary: node.summary.slice(0, 160) }),
+  };
+}
 
 export class CodeBrainMCPServer {
   private server: Server;
@@ -111,7 +123,7 @@ export class CodeBrainMCPServer {
             properties: {
               project_path: {
                 type: 'string',
-                description: 'Path to the project root directory',
+                description: 'Project root (default: the current folder)',
               },
               focus: {
                 type: 'string',
@@ -126,7 +138,7 @@ export class CodeBrainMCPServer {
                 description: 'AI model name for token budget (e.g., gpt-4, claude-opus)',
               },
             },
-            required: ['project_path'],
+            required: [],
           },
         },
         {
@@ -137,7 +149,7 @@ export class CodeBrainMCPServer {
             properties: {
               project_path: {
                 type: 'string',
-                description: 'Path to the project root directory',
+                description: 'Project root (default: the current folder)',
               },
               focus: {
                 type: 'string',
@@ -148,7 +160,7 @@ export class CodeBrainMCPServer {
                 description: 'Maximum tokens for the export (default: 100000)',
               },
             },
-            required: ['project_path'],
+            required: [],
           },
         },
         {
@@ -159,7 +171,7 @@ export class CodeBrainMCPServer {
             properties: {
               project_path: {
                 type: 'string',
-                description: 'Path to the project root directory',
+                description: 'Project root (default: the current folder)',
               },
               query: {
                 type: 'string',
@@ -170,7 +182,7 @@ export class CodeBrainMCPServer {
                 description: 'Maximum number of results (default: 20)',
               },
             },
-            required: ['project_path', 'query'],
+            required: ['query'],
           },
         },
         {
@@ -181,14 +193,14 @@ export class CodeBrainMCPServer {
             properties: {
               project_path: {
                 type: 'string',
-                description: 'Path to the project root directory',
+                description: 'Project root (default: the current folder)',
               },
               symbol: {
                 type: 'string',
                 description: 'Symbol name to find callers for',
               },
             },
-            required: ['project_path', 'symbol'],
+            required: ['symbol'],
           },
         },
         {
@@ -199,14 +211,14 @@ export class CodeBrainMCPServer {
             properties: {
               project_path: {
                 type: 'string',
-                description: 'Path to the project root directory',
+                description: 'Project root (default: the current folder)',
               },
               symbol: {
                 type: 'string',
                 description: 'Symbol name to find callees for',
               },
             },
-            required: ['project_path', 'symbol'],
+            required: ['symbol'],
           },
         },
         {
@@ -217,10 +229,10 @@ export class CodeBrainMCPServer {
             properties: {
               project_path: {
                 type: 'string',
-                description: 'Path to the project root directory',
+                description: 'Project root (default: the current folder)',
               },
             },
-            required: ['project_path'],
+            required: [],
           },
         },
         {
@@ -231,10 +243,10 @@ export class CodeBrainMCPServer {
             properties: {
               project_path: {
                 type: 'string',
-                description: 'Path to the project root directory',
+                description: 'Project root (default: the current folder)',
               },
             },
-            required: ['project_path'],
+            required: [],
           },
         },
         {
@@ -245,14 +257,14 @@ export class CodeBrainMCPServer {
             properties: {
               project_path: {
                 type: 'string',
-                description: 'Path to the project root directory',
+                description: 'Project root (default: the current folder)',
               },
               symbol: {
                 type: 'string',
                 description: 'Symbol name to analyze impact for',
               },
             },
-            required: ['project_path', 'symbol'],
+            required: ['symbol'],
           },
         },
         {
@@ -263,7 +275,7 @@ export class CodeBrainMCPServer {
             properties: {
               project_path: {
                 type: 'string',
-                description: 'Path to the project root directory',
+                description: 'Project root (default: the current folder)',
               },
               query: {
                 type: 'string',
@@ -280,7 +292,7 @@ export class CodeBrainMCPServer {
                 default: true,
               },
             },
-            required: ['project_path', 'query'],
+            required: ['query'],
           },
         },
         {
@@ -289,7 +301,7 @@ export class CodeBrainMCPServer {
           inputSchema: {
             type: 'object',
             properties: {
-              project_path: { type: 'string', description: 'Path to the project root' },
+              project_path: { type: 'string', description: 'Project root (default: the current folder)' },
               node_types: { type: 'array', items: { type: 'string' }, description: 'Filter by node types e.g. ["function","class","route"]' },
               has_edge_type: { type: 'string', description: 'Only nodes WITH this edge type (e.g. "TESTS")' },
               has_edge_direction: { type: 'string', enum: ['incoming', 'outgoing'], description: 'Direction for has_edge_type filter' },
@@ -302,7 +314,7 @@ export class CodeBrainMCPServer {
               is_bridge: { type: 'boolean', description: 'Filter architectural bridge nodes' },
               limit: { type: 'number', description: 'Max results (default 20)' },
             },
-            required: ['project_path'],
+            required: [],
           },
         },
         {
@@ -311,9 +323,9 @@ export class CodeBrainMCPServer {
           inputSchema: {
             type: 'object',
             properties: {
-              project_path: { type: 'string', description: 'Path to the project root' },
+              project_path: { type: 'string', description: 'Project root (default: the current folder)' },
             },
-            required: ['project_path'],
+            required: [],
           },
         },
         {
@@ -322,13 +334,13 @@ export class CodeBrainMCPServer {
           inputSchema: {
             type: 'object',
             properties: {
-              project_path: { type: 'string', description: 'Path to the project root' },
+              project_path: { type: 'string', description: 'Project root (default: the current folder)' },
               task: { type: 'string', description: 'Natural language description of what you are doing' },
               focus: { type: 'array', items: { type: 'string' }, description: 'Optional symbol names or file paths to focus on' },
               max_tokens: { type: 'number', description: 'Token budget for assembled context (default: 8000)' },
               task_type: { type: 'string', enum: ['bug_fix', 'feature_add', 'refactor', 'understand', 'test'], description: 'Optional task type hint' },
             },
-            required: ['project_path', 'task'],
+            required: ['task'],
           },
         },
       ];
@@ -465,12 +477,7 @@ export class CodeBrainMCPServer {
         queryResult = { nodes: [], edges: [], truncated: false };
       }
     } else {
-      // Get all nodes
-      queryResult = {
-        nodes: graph.getNodes(),
-        edges: graph.getEdges(),
-        truncated: false,
-      };
+      queryResult = queryEngine.getProjectOverview(Math.max(80, Math.min(2000, Math.floor((input.max_tokens ?? 8000) / 25))));
     }
 
     const result = exporter.exportForAI(
@@ -486,7 +493,7 @@ export class CodeBrainMCPServer {
       content: [
         {
           type: 'text',
-          text: JSON.stringify(result, null, 2),
+          text: JSON.stringify(result),
         },
       ],
     };
@@ -516,12 +523,7 @@ export class CodeBrainMCPServer {
         queryResult = { nodes: [], edges: [], truncated: false };
       }
     } else {
-      // Get all nodes
-      queryResult = {
-        nodes: graph.getNodes(),
-        edges: graph.getEdges(),
-        truncated: false,
-      };
+      queryResult = queryEngine.getProjectOverview(Math.max(80, Math.min(2000, Math.floor((input.max_tokens ?? 8000) / 25))));
     }
 
     const result = exporter.exportCBv2(
@@ -544,13 +546,18 @@ export class CodeBrainMCPServer {
     const input = SearchSymbolsSchema.parse(args);
     const storage = await this.initStorage(input.project_path);
 
-    const nodes = storage.searchNodes(input.project_path, input.query, input.limit);
+    const queryEngine = new QueryEngine(this.getCachedGraph(input.project_path, storage), storage, input.project_path);
+    // Ask for extra rows, since docs and unresolved placeholders are filtered out.
+    const nodes = queryEngine.findByName(input.query, (input.limit ?? 20) * 3)
+      .filter((node) => node.type !== 'doc' && !node.fullName?.startsWith('unresolved:'))
+      .slice(0, input.limit ?? 20)
+      .map((node) => describeNode(node, input.project_path));
 
     return {
       content: [
         {
           type: 'text',
-          text: JSON.stringify(nodes, null, 2),
+          text: JSON.stringify(nodes),
         },
       ],
     };
@@ -562,13 +569,20 @@ export class CodeBrainMCPServer {
 
     const graph = this.getCachedGraph(input.project_path, storage);
     const queryEngine = new QueryEngine(graph, storage, input.project_path);
-    const callers = queryEngine.findCallers(input.symbol);
+    const callers = queryEngine.findDefinitions(input.symbol).map((definition) => ({
+      definition: describeNode(definition, input.project_path),
+      callers: queryEngine.getDirectCalls(definition.id, 'callers').map(({ node, lines }) => ({
+        ...describeNode(node, input.project_path),
+        callLines: lines,
+      })),
+    }));
+    if (callers.length === 0) throw new Error(`Symbol not found: ${input.symbol}. Try search_symbols first.`);
 
     return {
       content: [
         {
           type: 'text',
-          text: JSON.stringify(callers, null, 2),
+          text: JSON.stringify(callers),
         },
       ],
     };
@@ -580,13 +594,20 @@ export class CodeBrainMCPServer {
 
     const graph = this.getCachedGraph(input.project_path, storage);
     const queryEngine = new QueryEngine(graph, storage, input.project_path);
-    const callees = queryEngine.findCallees(input.symbol);
+    const callees = queryEngine.findDefinitions(input.symbol).map((definition) => ({
+      definition: describeNode(definition, input.project_path),
+      callees: queryEngine.getDirectCalls(definition.id, 'callees').map(({ node, lines }) => ({
+        ...describeNode(node, input.project_path),
+        callLines: lines,
+      })),
+    }));
+    if (callees.length === 0) throw new Error(`Symbol not found: ${input.symbol}. Try search_symbols first.`);
 
     return {
       content: [
         {
           type: 'text',
-          text: JSON.stringify(callees, null, 2),
+          text: JSON.stringify(callees),
         },
       ],
     };
@@ -604,7 +625,7 @@ export class CodeBrainMCPServer {
       content: [
         {
           type: 'text',
-          text: JSON.stringify(cycles, null, 2),
+          text: JSON.stringify(cycles.map((cycle: any) => Array.isArray(cycle) ? cycle.map((node) => typeof node === 'string' ? graph.getNode(node)?.name ?? node : node.name) : cycle)),
         },
       ],
     };
@@ -622,7 +643,7 @@ export class CodeBrainMCPServer {
       content: [
         {
           type: 'text',
-          text: JSON.stringify(deadExports, null, 2),
+          text: JSON.stringify(deadExports.map((node) => describeNode(node, input.project_path))),
         },
       ],
     };
@@ -636,7 +657,7 @@ export class CodeBrainMCPServer {
     const queryEngine = new QueryEngine(graph, storage, input.project_path);
     
     // Find the symbol and analyze its impact
-    const symbolNodes = queryEngine.findByName(input.symbol);
+    const symbolNodes = queryEngine.findDefinitions(input.symbol);
     if (symbolNodes.length === 0) {
       throw new Error(`Symbol not found: ${input.symbol}`);
     }
@@ -655,34 +676,14 @@ export class CodeBrainMCPServer {
       content: [{
         type: 'text',
         text: JSON.stringify({
-          target: { 
-            id: analysis.target.id, 
-            name: analysis.target.name, 
-            type: analysis.target.type, 
-            file: analysis.target.location?.file 
-          },
-          blastRadius: analysis.blastRadius,
+          target: describeNode(analysis.target, input.project_path),
           explanation: analysis.explanation,
-          directImpact: analysis.directImpact.map(n => ({ 
-            id: n.id, 
-            name: n.name, 
-            type: n.type, 
-            importance: n.importance 
-          })),
-          transitiveImpact: analysis.transitiveImpact.map(n => ({ 
-            id: n.id, 
-            name: n.name, 
-            type: n.type, 
-            importance: n.importance 
-          })),
-          affectedTests: analysis.affectedTests.map(n => ({ 
-            id: n.id, 
-            name: n.name, 
-            file: n.location?.file 
-          })),
-          affectedFiles: Array.from(analysis.affectedFiles),
+          directImpact: analysis.directImpact.map((node) => describeNode(node, input.project_path)),
+          transitiveImpact: analysis.transitiveImpact.map((node) => describeNode(node, input.project_path)),
+          affectedTests: analysis.affectedTests.map((node) => describeNode(node, input.project_path)),
+          affectedFiles: Array.from(analysis.affectedFiles, (file) => path.relative(normalizeProjectRoot(input.project_path), file)),
           totalAffected: analysis.directImpact.length + analysis.transitiveImpact.length,
-        }, null, 2),
+        }),
       }],
     };
   }
@@ -752,7 +753,7 @@ export class CodeBrainMCPServer {
       content: [
         {
           type: 'text',
-          text: JSON.stringify(results, null, 2),
+          text: JSON.stringify(results.map((node: GraphNode) => describeNode(node, input.project_path))),
         },
       ],
     };
@@ -760,7 +761,7 @@ export class CodeBrainMCPServer {
 
   private async handleQueryPattern(args: unknown) {
     const input = z.object({
-      project_path: z.string(),
+      project_path: z.string().default(() => process.cwd()),
       node_types: z.array(z.string()).optional(),
       has_edge_type: z.string().optional(),
       has_edge_direction: z.enum(['incoming', 'outgoing']).optional(),
@@ -822,13 +823,13 @@ export class CodeBrainMCPServer {
             summary: match.node.summary,
             reason: match.reason,
           })),
-        }, null, 2),
+        }),
       }],
     };
   }
 
   private async handleCheckInvariants(args: unknown) {
-    const input = z.object({ project_path: z.string() }).parse(args);
+    const input = z.object({ project_path: z.string().default(() => process.cwd()) }).parse(args);
     const storage = await this.initStorage(input.project_path);
     const graph = this.getCachedGraph(input.project_path, storage);
     const detector = new InvariantDetector(graph);
@@ -861,14 +862,14 @@ export class CodeBrainMCPServer {
             nodeName: v.node.name,
             message: v.message,
           })),
-        }, null, 2),
+        }),
       }],
     };
   }
 
   private async handleAssembleContext(args: unknown) {
     const input = z.object({
-      project_path: z.string(),
+      project_path: z.string().default(() => process.cwd()),
       task: z.string(),
       focus: z.array(z.string()).optional(),
       max_tokens: z.number().optional(),
@@ -904,7 +905,7 @@ export class CodeBrainMCPServer {
             relevanceScore: context.scores.get(n.id),
           })),
           edges: context.edges.map(e => ({ from: e.from, to: e.to, type: e.type })),
-        }, null, 2),
+        }),
       }],
     };
   }

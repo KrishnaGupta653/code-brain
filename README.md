@@ -67,11 +67,23 @@ Or let the assistant query the graph directly over MCP. For Claude Code:
 claude mcp add code-brain -- code-brain mcp
 ```
 
+Run it inside a project you have already indexed. The assistant can then ask who calls a function, what a change would affect, or for the code relevant to a task, and gets back names with exact files and lines. This is much cheaper than pasting an export, because it only fetches what each question needs.
+
 `code-brain chat "how does login work?"` answers from the terminal; it needs `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or a local Ollama.
 
 ### Good to know
 
-- **Call graphs cover TypeScript and JavaScript.** Other languages get symbols and imports, so callers, blast radius and unused-code results are limited there.
+- **Language support varies:**
+
+  | Languages | What you get |
+  |---|---|
+  | TypeScript, JavaScript, Python, Go, Java, Rust, C, C++, C#, Ruby, PHP | Symbols, calls and inheritance; links between files (C# and Go packages are linked through calls) |
+  | Kotlin, Scala, Elixir, Haskell | The same, but less tested |
+  | Swift, Dart, Lua, SQL, Vue, Svelte and others | Names of functions and classes only, unless their optional tree-sitter grammar is installed |
+  | JSON, YAML, CSS, HTML, Markdown | Listed as files |
+
+- **Calls are matched by name and context, not by a compiler.** When a call could mean several things it is left unresolved rather than guessed, so expect some missing links, mostly on untyped variables.
+- **Size:** this repository indexes in about 6 seconds. The largest tested, 887,000 lines of Python, took about a minute and a 560 MB database.
 - **Secrets and lockfiles are never indexed** (`.env`, private keys, `package-lock.json` and similar).
 - **The UI is only reachable from your own machine.** Set `HOST=0.0.0.0` to expose it, together with `CODE_BRAIN_API_KEY`, because it serves your source code.
 - **Python is optional.** `python3 -m pip install -r python/requirements.txt` adds community detection; everything else works without it.

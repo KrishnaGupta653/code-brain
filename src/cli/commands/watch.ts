@@ -32,7 +32,8 @@ export async function watchCommand(
     pendingFiles.clear();
 
     try {
-      await indexCommand(projectRoot, { filesToIndex });
+      // Links between files need every file's symbols, so a partial re-index would drop them.
+      await indexCommand(projectRoot);
       logger.success(`Re-indexed ${filesToIndex.length} changed file(s)`);
       
       // Broadcast graph update via WebSocket if server is running

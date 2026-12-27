@@ -2,7 +2,15 @@
 
 ## [Unreleased]
 
+### Added
+- Calls, method owners, inheritance and imports for Python, Go, Java, Rust, C, C++, C#, Ruby, PHP, Kotlin and Scala. Previously only TypeScript and JavaScript files were linked to each other
+- Links between files in the UI now include function calls, not only imports
+
 ### Changed
+- MCP answers are compact and name every symbol with its file and lines; `project_path` defaults to the current folder
+- `callers` and `callees` return direct calls only, for every definition with that name. Use `impact` for indirect ones
+- AI exports contain the most-used code instead of an alphabetical slice, use short IDs, and stay within `--max-tokens`
+- Ambiguous calls are left unresolved instead of linked to the first match
 - **New UI**: one toolbar, separated folder groups, an Insights panel that loads by itself, search across every symbol, working light mode, and blast radius/paths in the main graph
 - **The graph server listens on 127.0.0.1 by default.** Set `HOST` to change it (production, Render and proxied deployments still listen on all interfaces)
 - `.env` files, private keys and lockfiles are never indexed
@@ -10,6 +18,9 @@
 - An open UI refreshes after `index`, `update` or `watch`, even from another process
 
 ### Fixed
+- Non-TypeScript files over 32 KB were dropped, and one syntax error discarded a whole file
+- `watch` lost links between files after an edit
+- Large projects: re-indexing time grew with the square of the project size, and deep call chains could overflow the stack
 - `index` crashed when `networkx` or Python was missing, and on Haskell data types
 - Parallel parsing started one worker per file and was slower than parsing sequentially
 - Dead-code results listed unresolved calls and exported functions

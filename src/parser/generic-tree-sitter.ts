@@ -8,6 +8,7 @@ import {
   ParsedExport,
   SourceSpan,
 } from '../types/models.js';
+import { addTreeFacts, parseSource } from './tree-facts.js';
 import { detectLanguage, logger, ParserError } from '../utils/index.js';
 import { FallbackParser } from './fallback.js';
 
@@ -53,17 +54,13 @@ export class GenericTreeSitterParser {
       let tree: Parser.Tree;
       try {
         const parser = this.getParser(config.treeSitterLanguage);
-        tree = parser.parse(content);
+        tree = parseSource(parser, content);
       } catch (error) {
         logger.debug(`Tree-sitter setup failed, using fallback: ${filePath}`);
         return FallbackParser.parseFile(filePath);
       }
       const root = tree.rootNode;
 
-      if (root.hasError) {
-        logger.debug(`Tree-sitter parse errors, using fallback: ${filePath}`);
-        return FallbackParser.parseFile(filePath);
-      }
 
       const symbols: ParsedSymbol[] = [];
       const imports: ParsedImport[] = [];
@@ -72,7 +69,13 @@ export class GenericTreeSitterParser {
 
       this.walk(filePath, root, content, config, symbols, imports, exports, entryPoints);
 
-      return {
+      // tree-sitter recovers from syntax errors, so only give up when nothing was found.
+      if (root.hasError && symbols.length === 0) {
+        logger.debug(`Tree-sitter found no symbols, using fallback: ${filePath}`);
+        return FallbackParser.parseFile(filePath);
+      }
+
+      return addTreeFacts({
         path: filePath,
         language: config.language,
         hash: crypto.createHash('sha256').update(content).digest('hex'),
@@ -80,9 +83,9 @@ export class GenericTreeSitterParser {
         imports,
         exports,
         entryPoints: Array.from(entryPoints).sort(),
-        isTestFile: this.isTestFile(filePath, content, config),
+        isTestFile: this.isTestFile(filePath, config),
         isConfigFile: Boolean(config.configFilePattern?.test(filePath)),
-      };
+      }, root);
     } catch (error) {
       logger.debug(`Tree-sitter parse failed, using fallback: ${filePath}`);
       try {
@@ -254,9 +257,8 @@ export class GenericTreeSitterParser {
     };
   }
 
-  private static isTestFile(filePath: string, content: string, config: GenericTreeSitterConfig): boolean {
+  private static isTestFile(filePath: string, config: GenericTreeSitterConfig): boolean {
     if (config.testFilePattern?.test(filePath)) return true;
-    if (/\b(describe|it|test|should|assert|expect)\b/.test(content)) return true;
     return /(?:^|[\\/])tests?(?:[\\/]|$)/i.test(filePath);
   }
 }

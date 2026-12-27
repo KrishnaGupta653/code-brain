@@ -93,7 +93,7 @@ export class FallbackParser {
         imports,
         exports,
         entryPoints,
-        isTestFile: /@Test\b|\bdescribe\b|\bpytest\b/.test(content),
+        isTestFile: /(?:^|[\\/])tests?[\\/]|[._-](?:test|spec)\.\w+$/i.test(filePath),
         isConfigFile: false,
       };
     } catch (error) {

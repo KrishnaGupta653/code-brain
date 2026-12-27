@@ -8,6 +8,7 @@ import { GraphAnalytics } from "./analytics.js";
 import { Parser } from "../parser/index.js";
 import { ParallelParser } from "../parser/parallel.js";
 import { ProvenanceTracker } from "../provenance/tracker.js";
+import { ImportResolver, languageFamily } from "./import-resolver.js";
 import {
   ParsedCall,
   ParsedFile,
@@ -22,6 +23,24 @@ interface ResolvedImportTarget {
   path: string;
   id: string;
 }
+
+interface SymbolCandidate {
+  id: string;
+  file: string;
+  owner?: string;
+  type: string;
+}
+
+// Methods every standard library has. `x.append()` on an unknown object says nothing about
+// which class it is, even if only one class in the project defines `append`.
+const COMMON_METHODS = new Set((
+  "get set add append push pop map filter find forEach reduce some every join split slice splice concat includes indexOf " +
+  "replace trim match test keys values entries items sort reverse format strip lower upper startswith endswith encode decode " +
+  "copy update clear remove delete has insert extend index count close read write open send clone unwrap expect into iter " +
+  "collect to_string as_ref as_str is_empty len toString equals hashCode size isEmpty contains length then catch next each " +
+  "first last select lock unlock acquire release wait notify Lock Unlock RLock RUnlock Wait Done Load Store Flush Copy WriteByte WriteString Bytes Scan " +
+  "Add Get Set Close Read Write String Error Len New ToString Equals Contains Remove"
+).split(" "));
 
 interface PathAlias {
   prefix: string;
@@ -57,6 +76,14 @@ export class GraphBuilder {
   private parsedFiles: Map<string, ParsedFile> = new Map();
   private fileIdMap: Map<string, string> = new Map();
   private symbolIdMap: Map<string, string> = new Map();
+  private symbolsByName: Map<string, SymbolCandidate[]> = new Map();
+  private importResolver = new ImportResolver("", []);
+  private importedFiles: Map<string, Set<string>> = new Map();
+  /** Per file: names bound to a whole module, e.g. `import * as x` or Python's `import a.b as x` */
+  private moduleAliases: Map<string, Map<string, string>> = new Map();
+  private baseTypes: Map<string, string[]> = new Map();
+  /** Per file: names that come from outside the project, e.g. `os` or `fmt` */
+  private externalNames: Map<string, Set<string>> = new Map();
   private fileHashMap: Map<string, { hash: string; language: string; size: number }> = new Map();
   private projectId = "";
   private projectRoot = "";
@@ -75,6 +102,11 @@ export class GraphBuilder {
     this.parsedFiles.clear();
     this.fileIdMap.clear();
     this.symbolIdMap.clear();
+    this.symbolsByName.clear();
+    this.importedFiles.clear();
+    this.moduleAliases.clear();
+    this.baseTypes.clear();
+    this.externalNames.clear();
     this.fileHashMap.clear();
     this.projectRoot = root;
     this.projectId = stableId("project", root);
@@ -302,6 +334,15 @@ export class GraphBuilder {
         `${filePath}::${symbol.owner || ""}::${symbol.name}`,
         symbolId,
       );
+      if (["function", "method", "class", "interface", "type", "enum", "constant", "variable"].includes(symbol.type)) {
+        const sameName = this.symbolsByName.get(symbol.name) ?? [];
+        sameName.push({ id: symbolId, file: filePath, owner: symbol.owner, type: symbol.type });
+        this.symbolsByName.set(symbol.name, sameName);
+      }
+      if (symbol.extendsName || symbol.implements?.length) {
+        this.baseTypes.set(symbol.name, [symbol.extendsName, ...(symbol.implements ?? [])].filter((base): base is string => Boolean(base)));
+      }
+
       // A bare name means the top-level symbol; a method must not replace it.
       const bareKey = `${filePath}::${symbol.name}`;
       if (!symbol.owner || !this.symbolIdMap.has(bareKey)) {
@@ -419,11 +460,28 @@ export class GraphBuilder {
     const total = this.parsedFiles.size;
     const startTime = Date.now();
     
+    this.importResolver = new ImportResolver(this.projectRoot, this.parsedFiles.keys());
     for (const [filePath, parsed] of this.parsedFiles) {
+      parsed.imports = this.splitPackageImports(parsed.imports, filePath);
+      const imported = new Set<string>();
+      const moduleAliases = new Map<string, string>();
+      this.importedFiles.set(filePath, imported);
+      this.moduleAliases.set(filePath, moduleAliases);
+      const external = new Set<string>();
+      this.externalNames.set(filePath, external);
       const importAliasMap = new Map<string, { resolvedFilePath: string; exportName: string }>();
       
       for (const parsedImport of parsed.imports) {
         const target = this.resolveImportTarget(parsedImport, filePath);
+        if (target.type === 'file') {
+          imported.add(target.path);
+          for (const binding of parsedImport.bindings) {
+            if (binding.kind === 'namespace') moduleAliases.set(binding.localName, target.path);
+          }
+        } else if (this.isExternalModule(parsedImport.module)) {
+          const names = parsedImport.bindings.map((binding) => binding.localName);
+          (names.length > 0 ? names : [parsedImport.module.split(/[./\\]|::/).pop()!]).forEach((name) => external.add(name));
+        }
         
         // For each binding, try to resolve to actual export
         for (const binding of parsedImport.bindings) {
@@ -610,6 +668,11 @@ export class GraphBuilder {
     for (const [filePath, parsed] of this.parsedFiles) {
       const importResolverMap = importResolverMaps.get(filePath) || new Map();
       
+      const fileId = this.fileIdMap.get(filePath);
+      for (const call of parsed.calls ?? []) {
+        if (fileId) this.addCallEdge(fileId, filePath, undefined, call, importResolverMap, parsed.isTestFile);
+      }
+
       for (const symbol of parsed.symbols) {
         this.connectSymbolRelationships(
           filePath,
@@ -659,7 +722,7 @@ export class GraphBuilder {
         const finalTarget =
           targetId ||
           this.resolveLocalSymbolId(filePath, symbol.extendsName) ||
-          this.findGlobalSymbolId(symbol.extendsName);
+          this.findGlobalSymbolId(symbol.extendsName, filePath);
           
         if (finalTarget) {
           this.graph.addEdge(
@@ -684,7 +747,7 @@ export class GraphBuilder {
         const finalTarget =
           targetId ||
           this.resolveLocalSymbolId(filePath, implemented) ||
-          this.findGlobalSymbolId(implemented);
+          this.findGlobalSymbolId(implemented, filePath);
           
         if (finalTarget) {
           this.graph.addEdge(
@@ -709,7 +772,7 @@ export class GraphBuilder {
         const finalTarget =
           targetId ||
           this.resolveLocalSymbolId(filePath, decorator) ||
-          this.findGlobalSymbolId(decorator);
+          this.findGlobalSymbolId(decorator, filePath);
           
         if (finalTarget) {
           this.graph.addEdge(
@@ -734,6 +797,7 @@ export class GraphBuilder {
         this.resolveLocalSymbolId(filePath, symbol.relatedTo) ||
         this.findGlobalSymbolId(
           symbol.relatedTo.split(".").pop() || symbol.relatedTo,
+          filePath,
         ) ||
         this.fileIdMap.get(filePath);
 
@@ -762,6 +826,7 @@ export class GraphBuilder {
         this.resolveLocalSymbolId(filePath, symbol.relatedTo) ||
         this.findGlobalSymbolId(
           symbol.relatedTo.split(".").pop() || symbol.relatedTo,
+          filePath,
         );
 
       if (finalTarget) {
@@ -791,47 +856,7 @@ export class GraphBuilder {
     importResolverMap: Map<string, { resolvedFilePath: string; exportName: string }>,
     isTestFile: boolean,
   ): void {
-    // `this.method()` and `Class.method()` name their target exactly, so try those
-    // before matching on the bare method name.
-    const receiver = call.fullName.match(/^([A-Za-z_$][\w$]*)\.[\w$]+$/)?.[1];
-    const receiverImport = receiver ? importResolverMap.get(receiver) : undefined;
-    let localTarget =
-      receiver === "this" && owner
-        ? this.symbolIdMap.get(`${filePath}::${owner}::${call.name}`)
-        : receiverImport
-          ? this.symbolIdMap.get(`${receiverImport.resolvedFilePath}::${receiverImport.exportName}::${call.name}`)
-          : receiver
-            ? this.symbolIdMap.get(`${filePath}::${receiver}::${call.name}`)
-            : undefined;
-
-    // Next, check if the call target is in the import resolver map
-    const importResolution = receiver === "this" ? undefined : importResolverMap.get(call.name);
-    
-    if (!localTarget && importResolution) {
-      // Resolve using import information
-      localTarget = this.symbolIdMap.get(
-        `${importResolution.resolvedFilePath}::${importResolution.exportName}`
-      );
-      
-      if (!localTarget) {
-        // Try without owner prefix
-        localTarget = this.symbolIdMap.get(
-          `${importResolution.resolvedFilePath}::${importResolution.exportName}`
-        );
-      }
-    }
-    
-    // Fall back to local resolution
-    if (!localTarget) {
-      localTarget =
-        this.resolveLocalSymbolId(filePath, call.name) ||
-        this.resolveLocalSymbolId(
-          filePath,
-          call.fullName.split(".").pop() || call.name,
-        ) ||
-        this.findGlobalSymbolId(call.name) ||
-        this.findGlobalSymbolId(call.fullName.split(".").pop() || call.name);
-    }
+    const localTarget = this.resolveCall(call, filePath, owner, importResolverMap);
 
     if (localTarget) {
       this.graph.addEdge(
@@ -850,7 +875,7 @@ export class GraphBuilder {
           [call.location],
           {
             fullName: call.fullName,
-            resolvedViaImport: Boolean(importResolution),
+            resolvedViaImport: importResolverMap.has(call.name),
           },
         ),
       );
@@ -897,6 +922,110 @@ export class GraphBuilder {
     );
   }
 
+  /**
+   * Finds the definition a call refers to, or undefined when it is genuinely ambiguous.
+   * A missing edge is honest; an edge to the wrong function misleads whoever reads the graph.
+   */
+  private resolveCall(
+    call: ParsedCall,
+    filePath: string,
+    owner: string | undefined,
+    importResolverMap: Map<string, { resolvedFilePath: string; exportName: string }>,
+  ): string | undefined {
+    const family = languageFamily(filePath);
+    let candidates = (this.symbolsByName.get(call.name) ?? []).filter((c) => languageFamily(c.file) === family);
+    // C and C++: a header only declares the function, so prefer the file that defines it.
+    const definitions = family === ".c" ? candidates.filter((c) => !/\.h(h|pp|xx)?$/i.test(c.file)) : [];
+    if (definitions.length > 0) candidates = definitions;
+    const imported = this.importedFiles.get(filePath);
+    const dir = path.dirname(filePath);
+
+    // The closest scope with a match decides; overloads of one method count as one match.
+    const pick = (options: SymbolCandidate[]): string | undefined => {
+      const scopes = [
+        (c: SymbolCandidate) => c.file === filePath,
+        (c: SymbolCandidate) => Boolean(imported?.has(c.file)),
+        (c: SymbolCandidate) => path.dirname(c.file) === dir,
+        (c: SymbolCandidate) => !this.parsedFiles.get(c.file)?.isTestFile,
+      ];
+      for (const scope of scopes) {
+        const hits = options.filter(scope);
+        if (hits.length === 0) continue;
+        return new Set(hits.map((c) => `${c.file}::${c.owner ?? ""}`)).size === 1 ? hits[0].id : undefined;
+      }
+      return undefined;
+    };
+
+    const ofType = (type: string): string | undefined => {
+      const seen = new Set<string>();
+      let level = [type];
+      while (level.length > 0) {
+        for (const name of level) {
+          const found = pick(candidates.filter((c) => c.owner === name));
+          if (found) return found;
+          seen.add(name);
+        }
+        level = level.flatMap((name) => this.baseTypes.get(name) ?? []).filter((name) => !seen.has(name));
+      }
+      return undefined;
+    };
+
+    if (call.fullName === `this.${call.name}`) return owner ? ofType(owner) : undefined;
+
+    const qualifiers = call.fullName.split(".").slice(0, -1);
+    const receiver = qualifiers[qualifiers.length - 1];
+    if (receiver === "super") {
+      for (const base of (owner && this.baseTypes.get(owner)) || []) {
+        const found = ofType(base);
+        if (found) return found;
+      }
+      return undefined;
+    }
+    if (this.externalNames.get(filePath)?.has(qualifiers[0] ?? call.name)) return undefined;
+    if (receiver) {
+      const receiverImport = importResolverMap.get(receiver);
+      const found = ofType(receiverImport?.exportName ?? receiver);
+      if (found) return found;
+
+      const moduleFile = this.moduleAliases.get(filePath)?.get(receiver);
+      const functions = candidates.filter((c) => !c.owner);
+      let inModule = moduleFile && pick(functions.filter((c) => c.file === moduleFile));
+      // `a.b.run()` prefers a/b.py over any other b.py. Go packages are directories, not files.
+      for (let from = 0; !inModule && from < qualifiers.length; from++) {
+        const tail = `/${qualifiers.slice(from).join("/")}`;
+        inModule = pick(functions.filter((c) => {
+          const dirPath = path.dirname(c.file).replace(/\\/g, "/");
+          return dirPath.endsWith(tail) || (family !== ".go" && `${dirPath}/${path.parse(c.file).name}`.endsWith(tail));
+        }));
+      }
+      if (inModule) return inModule;
+      return COMMON_METHODS.has(call.name) ? undefined : pick(candidates.filter((c) => c.owner));
+    }
+
+    const direct = importResolverMap.get(call.name);
+    const directId = direct && this.symbolIdMap.get(`${direct.resolvedFilePath}::${direct.exportName}`);
+    if (directId) return directId;
+    // Java, C#, Ruby and friends call their own methods without `this`.
+    const implicitThis = owner && ![".py", ".go", ".rs", ".php", "js"].includes(family) ? ofType(owner) : undefined;
+    return implicitThis ?? pick(candidates.filter((c) => !c.owner || c.type === "class"));
+  }
+
+  /** `from package import a, b` may name several module files; give each its own import. */
+  private splitPackageImports(imports: ParsedImport[], filePath: string): ParsedImport[] {
+    if (languageFamily(filePath) !== ".py") return imports;
+    return imports.flatMap((item) => {
+      if (item.bindings.length < 2 || item.bindings[0].kind !== "named") return [item];
+      const whole = this.importResolver.resolve(item.module, filePath);
+      const separate = item.bindings.filter((binding) =>
+        this.importResolver.resolve(item.module, filePath, [binding.importedName]) !== whole);
+      const rest = item.bindings.filter((binding) => !separate.includes(binding));
+      return [
+        ...separate.map((binding) => ({ ...item, bindings: [binding] })),
+        ...(rest.length > 0 ? [{ ...item, bindings: rest }] : []),
+      ];
+    });
+  }
+
   private resolveLocalSymbolId(
     filePath: string,
     name: string,
@@ -912,21 +1041,17 @@ export class GraphBuilder {
     return this.symbolIdMap.get(`${filePath}::${name}`);
   }
 
-  private findGlobalSymbolId(name: string): string | undefined {
-    for (const [key, id] of this.symbolIdMap) {
-      if (key.endsWith(`::${name}`)) {
-        return id;
-      }
-    }
-
-    return undefined;
+  private findGlobalSymbolId(name: string, fromFile: string): string | undefined {
+    return this.symbolsByName.get(name)?.find((c) => languageFamily(c.file) === languageFamily(fromFile))?.id;
   }
 
   private resolveImportTarget(
     parsedImport: ParsedImport,
     fromFile: string,
   ): ResolvedImportTarget {
-    const resolvedPath = this.resolveModulePath(parsedImport.module, fromFile);
+    const resolvedPath = languageFamily(fromFile) === "js"
+      ? this.resolveModulePath(parsedImport.module, fromFile)
+      : this.importResolver.resolve(parsedImport.module, fromFile, parsedImport.bindings.map((binding) => binding.importedName));
     if (resolvedPath && this.fileIdMap.has(resolvedPath)) {
       return {
         type: "file",
@@ -1029,7 +1154,7 @@ export class GraphBuilder {
 
     return (
       this.resolveLocalSymbolId(target.path, matchedExport.name) ||
-      this.findGlobalSymbolId(matchedExport.name)
+      this.findGlobalSymbolId(matchedExport.name, target.path)
     );
   }
 

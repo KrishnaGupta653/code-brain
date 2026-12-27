@@ -354,6 +354,8 @@ export interface ParsedFile {
   language: string;
   hash: string;
   symbols: ParsedSymbol[];
+  /** Calls made outside any function or class */
+  calls?: ParsedCall[];
   imports: ParsedImport[];
   exports: ParsedExport[];
   entryPoints: string[];
