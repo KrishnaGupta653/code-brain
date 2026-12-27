@@ -37,7 +37,7 @@ interface ProjectRow {
 }
 
 /** Raise this when parsing or linking changes, so `update` rebuilds graphs made by older versions. */
-const INDEX_VERSION = 1;
+const INDEX_VERSION = 2;
 
 interface NodeRow {
   id: string;

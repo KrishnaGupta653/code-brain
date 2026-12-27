@@ -5,14 +5,14 @@ import {
   ListToolsRequestSchema,
   Tool,
 } from '@modelcontextprotocol/sdk/types.js';
-import path from 'path';
 import { z } from 'zod';
 import { SQLiteStorage } from '../storage/sqlite.js';
 import { ExportEngine } from '../retrieval/export.js';
 import { QueryEngine } from '../retrieval/query.js';
 import { ImpactTracer } from '../retrieval/impact-tracer.js';
 import { PatternQueryEngine } from '../retrieval/pattern-query.js';
-import { InvariantDetector } from '../graph/invariants.js';
+import { InvariantDetector, Violation } from '../graph/invariants.js';
+import { describeCalls, describeImpact, describeRelations, listSymbols } from './format.js';
 import { ContextAssembler } from '../retrieval/context-assembler.js';
 import { GraphNode, QueryResult } from '../types/models.js';
 import { getDbPath, logger, normalizeProjectRoot } from '../utils/index.js';
@@ -77,23 +77,7 @@ type FindDeadExportsInput = z.infer<typeof FindDeadExportsSchema>;
 type AnalyzeImpactInput = z.infer<typeof AnalyzeImpactSchema>;
 type SemanticSearchInput = z.infer<typeof SemanticSearchSchema>;
 
-/**
- * What an assistant needs to refer to a symbol and open it: a unique name such as
- * `src/store.ts#Store.save`, its kind and its lines. The file is only spelled out when
- * the name doesn't already start with it.
- */
-export function describeNode(node: GraphNode, projectRoot: string) {
-  const name = node.type === 'file' ? node.name : node.fullName || node.name;
-  const file = node.location?.file ? path.relative(normalizeProjectRoot(projectRoot), node.location.file) : '';
-  const lines = node.location && node.type !== 'file' ? `${node.location.startLine}-${node.location.endLine}` : undefined;
-  return {
-    name,
-    type: node.type,
-    ...(file && !name.startsWith(file) && { file }),
-    ...(lines && { lines }),
-    ...(node.summary && !['unknown', 'Source file', 'Test file', 'Config file'].includes(node.summary) && { summary: node.summary.slice(0, 160) }),
-  };
-}
+const answer = (text: string) => ({ content: [{ type: 'text' as const, text }] });
 
 export class CodeBrainMCPServer {
   private server: Server;
@@ -194,7 +178,7 @@ export class CodeBrainMCPServer {
         },
         {
           name: 'find_callers',
-          description: 'Find all callers of a specific symbol',
+          description: 'Who calls this function, method or class, with the file and line of each call. Accepts save, Store.save or src/store.ts#Store.save.',
           inputSchema: {
             type: 'object',
             properties: {
@@ -212,7 +196,7 @@ export class CodeBrainMCPServer {
         },
         {
           name: 'find_callees',
-          description: 'Find all callees (functions called by) a specific symbol',
+          description: 'What project code this function, method or class calls, and where each is defined.',
           inputSchema: {
             type: 'object',
             properties: {
@@ -258,7 +242,7 @@ export class CodeBrainMCPServer {
         },
         {
           name: 'analyze_impact',
-          description: 'Analyze the impact of changing a specific symbol. Returns direct dependents, transitive impact, affected tests, blast radius score (0-1), and refactoring effort estimate. Critical for safe refactoring.',
+          description: 'Analyze the impact of changing a specific symbol. Returns what uses it directly, what is affected through those, and which tests to run.',
           inputSchema: {
             type: 'object',
             properties: {
@@ -304,7 +288,7 @@ export class CodeBrainMCPServer {
         },
         {
           name: 'query_pattern',
-          description: 'Structural graph pattern query. Find nodes by type, edge relationships, importance, namespace, or name pattern. Example: find all route nodes that have no incoming TESTS edge (untested routes). No competitor offers this — it queries graph topology, not just text.',
+          description: 'Structural graph pattern query. Find nodes by type, edge relationships, importance, namespace, or name pattern. Example: find all route nodes that have no incoming TESTS edge (untested routes).',
           inputSchema: {
             type: 'object',
             properties: {
@@ -337,7 +321,7 @@ export class CodeBrainMCPServer {
         },
         {
           name: 'assemble_context',
-          description: 'Intelligently assembles the most relevant code context for a given task. Uses graph structure + importance + task analysis to select symbols within a token budget. Far superior to naive keyword search — includes definition, callers, callees, tests, and docs for each relevant symbol.',
+          description: 'Intelligently assembles the most relevant code context for a given task. Uses graph structure + importance + task analysis to select symbols within a token budget. Returns where the relevant code is and how it is connected.',
           inputSchema: {
             type: 'object',
             properties: {
@@ -397,9 +381,15 @@ export class CodeBrainMCPServer {
               text: `Error: ${errorMessage}`,
             },
           ],
+          isError: true,
         };
       }
     });
+  }
+
+  private async queryEngine(projectPath: string): Promise<QueryEngine> {
+    const storage = await this.initStorage(projectPath);
+    return new QueryEngine(this.getCachedGraph(projectPath, storage), storage, projectPath);
   }
 
   private async initStorage(projectPath: string): Promise<SQLiteStorage> {
@@ -551,109 +541,44 @@ export class CodeBrainMCPServer {
 
   private async handleSearchSymbols(args: unknown) {
     const input = SearchSymbolsSchema.parse(args);
-    const storage = await this.initStorage(input.project_path);
-
-    const queryEngine = new QueryEngine(this.getCachedGraph(input.project_path, storage), storage, input.project_path);
+    const queryEngine = await this.queryEngine(input.project_path);
     // Ask for extra rows, since docs and unresolved placeholders are filtered out.
     const nodes = queryEngine.findByName(input.query, (input.limit ?? 20) * 3)
       .filter((node) => node.type !== 'doc' && !node.fullName?.startsWith('unresolved:'))
-      .slice(0, input.limit ?? 20)
-      .map((node) => describeNode(node, input.project_path));
-
-    return {
-      content: [
-        {
-          type: 'text',
-          text: JSON.stringify(nodes),
-        },
-      ],
-    };
+      .slice(0, input.limit ?? 20);
+    return answer(listSymbols(nodes, input.project_path));
   }
 
   private async handleFindCallers(args: unknown) {
     const input = FindCallersSchema.parse(args);
-    const storage = await this.initStorage(input.project_path);
-
-    const graph = this.getCachedGraph(input.project_path, storage);
-    const queryEngine = new QueryEngine(graph, storage, input.project_path);
-    const callers = queryEngine.findDefinitions(input.symbol).map((definition) => ({
-      definition: describeNode(definition, input.project_path),
-      callers: queryEngine.getDirectCalls(definition.id, 'callers').map(({ node, lines }) => ({
-        ...describeNode(node, input.project_path),
-        callLines: lines,
-      })),
-    }));
-    if (callers.length === 0) throw new Error(`Symbol not found: ${input.symbol}. Try search_symbols first.`);
-
-    return {
-      content: [
-        {
-          type: 'text',
-          text: JSON.stringify(callers),
-        },
-      ],
-    };
+    const queryEngine = await this.queryEngine(input.project_path);
+    const definitions = queryEngine.findDefinitions(input.symbol)
+      .map((definition) => ({ definition, calls: queryEngine.getDirectCalls(definition.id, 'callers') }));
+    if (definitions.length === 0) throw new Error(`Symbol not found: ${input.symbol}. Try search_symbols first.`);
+    return answer(describeCalls(definitions, 'callers', input.project_path));
   }
 
   private async handleFindCallees(args: unknown) {
     const input = FindCalleesSchema.parse(args);
-    const storage = await this.initStorage(input.project_path);
-
-    const graph = this.getCachedGraph(input.project_path, storage);
-    const queryEngine = new QueryEngine(graph, storage, input.project_path);
-    const callees = queryEngine.findDefinitions(input.symbol).map((definition) => ({
-      definition: describeNode(definition, input.project_path),
-      callees: queryEngine.getDirectCalls(definition.id, 'callees').map(({ node, lines }) => ({
-        ...describeNode(node, input.project_path),
-        callLines: lines,
-      })),
-    }));
-    if (callees.length === 0) throw new Error(`Symbol not found: ${input.symbol}. Try search_symbols first.`);
-
-    return {
-      content: [
-        {
-          type: 'text',
-          text: JSON.stringify(callees),
-        },
-      ],
-    };
+    const queryEngine = await this.queryEngine(input.project_path);
+    const definitions = queryEngine.findDefinitions(input.symbol)
+      .map((definition) => ({ definition, calls: queryEngine.getDirectCalls(definition.id, 'callees') }));
+    if (definitions.length === 0) throw new Error(`Symbol not found: ${input.symbol}. Try search_symbols first.`);
+    return answer(describeCalls(definitions, 'callees', input.project_path));
   }
 
   private async handleDetectCycles(args: unknown) {
     const input = DetectCyclesSchema.parse(args);
-    const storage = await this.initStorage(input.project_path);
-
-    const graph = this.getCachedGraph(input.project_path, storage);
-    const queryEngine = new QueryEngine(graph, storage, input.project_path);
-    const cycles = queryEngine.findCycles();
-
-    return {
-      content: [
-        {
-          type: 'text',
-          text: JSON.stringify(cycles.map((cycle: any) => Array.isArray(cycle) ? cycle.map((node) => typeof node === 'string' ? graph.getNode(node)?.name ?? node : node.name) : cycle)),
-        },
-      ],
-    };
+    const cycles = (await this.queryEngine(input.project_path)).findCycles();
+    if (cycles.length === 0) return answer('No circular dependencies found.');
+    const name = (node: GraphNode) => node.type === 'file' ? node.name : node.fullName || node.name;
+    return answer(cycles.map((cycle, index) => `${index + 1}. ${cycle.map(name).join(', ')}`).join('\n'));
   }
 
   private async handleFindDeadExports(args: unknown) {
     const input = FindDeadExportsSchema.parse(args);
-    const storage = await this.initStorage(input.project_path);
-
-    const graph = this.getCachedGraph(input.project_path, storage);
-    const queryEngine = new QueryEngine(graph, storage, input.project_path);
-    const deadExports = queryEngine.findDeadExports();
-
-    return {
-      content: [
-        {
-          type: 'text',
-          text: JSON.stringify(deadExports.map((node) => describeNode(node, input.project_path))),
-        },
-      ],
-    };
+    const unused = (await this.queryEngine(input.project_path)).findDeadExports();
+    return answer(listSymbols(unused, input.project_path));
   }
 
   private async handleAnalyzeImpact(args: unknown) {
@@ -679,20 +604,7 @@ export class CodeBrainMCPServer {
       throw new Error(`Failed to analyze impact for symbol: ${input.symbol}`);
     }
 
-    return {
-      content: [{
-        type: 'text',
-        text: JSON.stringify({
-          target: describeNode(analysis.target, input.project_path),
-          explanation: analysis.explanation,
-          directImpact: analysis.directImpact.map((node) => describeNode(node, input.project_path)),
-          transitiveImpact: analysis.transitiveImpact.map((node) => describeNode(node, input.project_path)),
-          affectedTests: analysis.affectedTests.map((node) => describeNode(node, input.project_path)),
-          affectedFiles: Array.from(analysis.affectedFiles, (file) => path.relative(normalizeProjectRoot(input.project_path), file)),
-          totalAffected: analysis.directImpact.length + analysis.transitiveImpact.length,
-        }),
-      }],
-    };
+    return answer(describeImpact(analysis, input.project_path));
   }
 
   private async handleSemanticSearch(args: unknown) {
@@ -756,14 +668,7 @@ export class CodeBrainMCPServer {
       results = queryEngine.findByName(input.query, input.limit);
     }
 
-    return {
-      content: [
-        {
-          type: 'text',
-          text: JSON.stringify(results.map((node: GraphNode) => describeNode(node, input.project_path))),
-        },
-      ],
-    };
+    return answer(listSymbols(results.filter((node: GraphNode) => !node.fullName?.startsWith('unresolved:')), input.project_path));
   }
 
   private async handleQueryPattern(args: unknown) {
@@ -813,26 +718,7 @@ export class CodeBrainMCPServer {
     const results = engine.query(query);
     const limited = results.slice(0, input.limit ?? 20);
 
-    return {
-      content: [{
-        type: 'text',
-        text: JSON.stringify({
-          total: results.length,
-          shown: limited.length,
-          results: limited.map(match => ({
-            id: match.node.id,
-            name: match.node.name,
-            type: match.node.type,
-            file: match.node.location?.file,
-            importance: match.node.importance,
-            isDead: match.node.metadata?.isDead,
-            isBridge: match.node.metadata?.isBridge,
-            summary: match.node.summary,
-            reason: match.reason,
-          })),
-        }),
-      }],
-    };
+    return answer(`${results.length} matches${limited.length < results.length ? `, showing ${limited.length}` : ''}\n${listSymbols(limited.map((match) => match.node), input.project_path)}`);
   }
 
   private async handleCheckInvariants(args: unknown) {
@@ -842,36 +728,15 @@ export class CodeBrainMCPServer {
     const detector = new InvariantDetector(graph);
     const report = detector.checkInvariants();
 
-    return {
-      content: [{
-        type: 'text',
-        text: JSON.stringify({
-          totalViolations: report.totalViolations,
-          healthScore: report.healthScore,
-          errors: report.errors.map(v => ({
-            ruleId: v.ruleId,
-            severity: v.severity,
-            nodeId: v.node.id,
-            nodeName: v.node.name,
-            message: v.message,
-          })),
-          warnings: report.warnings.map(v => ({
-            ruleId: v.ruleId,
-            severity: v.severity,
-            nodeId: v.node.id,
-            nodeName: v.node.name,
-            message: v.message,
-          })),
-          info: report.info.map(v => ({
-            ruleId: v.ruleId,
-            severity: v.severity,
-            nodeId: v.node.id,
-            nodeName: v.node.name,
-            message: v.message,
-          })),
-        }),
-      }],
-    };
+    // Errors and warnings say what is wrong; the info level is mostly naming style, so only count it.
+    const list = (title: string, violations: Violation[]) => violations.length === 0 ? []
+      : [`${title} (${violations.length}):\n${violations.slice(0, 50).map((v) => `[${v.ruleId}] ${v.message}`).join('\n')}`];
+    return answer([
+      `Architecture score ${Math.round(report.healthScore)}/100`,
+      ...list('Errors', report.errors),
+      ...list('Warnings', report.warnings),
+      ...(report.info.length > 0 ? [`Plus ${report.info.length} minor notes.`] : []),
+    ].join('\n\n'));
   }
 
   private async handleAssembleContext(args: unknown) {
@@ -894,27 +759,10 @@ export class CodeBrainMCPServer {
       taskType: input.task_type,
     });
 
-    return {
-      content: [{
-        type: 'text',
-        text: JSON.stringify({
-          strategy: context.strategy,
-          estimatedTokens: context.estimatedTokens,
-          nodeCount: context.nodes.length,
-          nodes: context.nodes.map(n => ({
-            id: n.id,
-            name: n.name,
-            type: n.type,
-            file: n.location?.file,
-            lines: n.location ? [n.location.startLine, n.location.endLine] : undefined,
-            importance: n.importance,
-            summary: n.summary,
-            relevanceScore: context.scores.get(n.id),
-          })),
-          edges: context.edges.map(e => ({ from: e.from, to: e.to, type: e.type })),
-        }),
-      }],
-    };
+    // Whole files and the project itself say nothing about where to look.
+    const ranked = context.nodes.filter((node) => node.type !== 'file' && node.type !== 'project').sort((a, b) => (context.scores.get(b.id) ?? 0) - (context.scores.get(a.id) ?? 0));
+    const relations = describeRelations(ranked, context.edges);
+    return answer(`Most relevant first (name:lines):\n${listSymbols(ranked, input.project_path)}${relations ? `\n\nCalls between them:\n${relations}` : ''}`);
   }
 
   async run(): Promise<void> {

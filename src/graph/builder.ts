@@ -9,6 +9,7 @@ import { Parser } from "../parser/index.js";
 import { ParallelParser } from "../parser/parallel.js";
 import { ProvenanceTracker } from "../provenance/tracker.js";
 import { ImportResolver, languageFamily } from "./import-resolver.js";
+import { returnedType, TypeHints } from "../parser/type-hints.js";
 import {
   ParsedCall,
   ParsedFile,
@@ -29,7 +30,18 @@ interface SymbolCandidate {
   file: string;
   owner?: string;
   type: string;
+  symbol: ParsedSymbol;
 }
+
+/** Where a call is written, which decides what the names in it mean. */
+interface CallSite {
+  file: string;
+  owner?: string;
+  types?: TypeHints;
+  callerId?: string;
+}
+
+type ImportMap = Map<string, { resolvedFilePath: string; exportName: string }>;
 
 interface TypeRef {
   name: string;
@@ -47,7 +59,7 @@ const JS_BUILTIN_METHODS = [Object, Function, Array, String, Number, RegExp, Dat
 const COMMON_METHODS = new Set((
   "get set add append push pop map filter find forEach reduce some every join split slice splice concat includes indexOf " +
   "replace trim match test keys values entries items sort reverse format strip lower upper startswith endswith encode decode " +
-  "copy update clear remove delete has insert extend index count close read write open send clone unwrap expect into iter " +
+  "copy update clear remove delete has insert extend index count close read write open send flush fileno shutdown clone unwrap expect into iter " +
   "collect to_string as_ref as_str is_empty len toString equals hashCode size isEmpty contains length then catch next each " +
   "first last select lock unlock acquire release wait notify Lock Unlock RLock RUnlock Wait Done Load Store Flush Copy WriteByte WriteString Bytes Scan " +
   "Add Get Set Close Read Write String Error Len New ToString Equals Contains Remove"
@@ -96,6 +108,9 @@ export class GraphBuilder {
   private baseTypes: Map<string, TypeRef[]> = new Map();
   /** Per file: names that come from outside the project, e.g. `os` or `fmt` */
   private externalNames: Map<string, Set<string>> = new Map();
+  private importMaps: Map<string, ImportMap> = new Map();
+  /** Files that declare a module-level variable, by its name */
+  private moduleVariables: Map<string, string[]> = new Map();
   private fileHashMap: Map<string, { hash: string; language: string; size: number }> = new Map();
   private projectId = "";
   private projectRoot = "";
@@ -122,6 +137,8 @@ export class GraphBuilder {
     this.moduleAliases.clear();
     this.baseTypes.clear();
     this.externalNames.clear();
+    this.importMaps.clear();
+    this.moduleVariables.clear();
     this.fileHashMap.clear();
     this.projectRoot = root;
     this.projectId = stableId("project", root);
@@ -364,7 +381,7 @@ export class GraphBuilder {
       );
       if (["function", "method", "class", "interface", "type", "enum", "constant", "variable"].includes(symbol.type)) {
         const sameName = this.symbolsByName.get(symbol.name) ?? [];
-        sameName.push({ id: symbolId, file: filePath, owner: symbol.owner, type: symbol.type });
+        sameName.push({ id: symbolId, file: filePath, owner: symbol.owner, type: symbol.type, symbol });
         this.symbolsByName.set(symbol.name, sameName);
       }
       // A bare name means the top-level symbol; a method must not replace it.
@@ -538,9 +555,13 @@ export class GraphBuilder {
       }
       
       importResolverMaps.set(filePath, importAliasMap);
+      this.importMaps.set(filePath, importAliasMap);
+      for (const name of Object.keys(parsed.types ?? {})) {
+        this.moduleVariables.set(name, [...(this.moduleVariables.get(name) ?? []), filePath]);
+      }
 
       for (const symbol of parsed.symbols) {
-        const bases = [symbol.extendsName, ...(symbol.implements ?? [])].filter((base): base is string => Boolean(base));
+        const bases = [symbol.extendsName, ...(symbol.implements ?? []), ...(symbol.embeds ?? [])].filter((base): base is string => Boolean(base) && base !== "?");
         if (bases.length === 0) continue;
         // `import AjvCore from "./core"` may rename the class it brings in.
         const refs = bases.map((base): TypeRef => {
@@ -708,7 +729,7 @@ export class GraphBuilder {
       
       const fileId = this.fileIdMap.get(filePath);
       for (const call of parsed.calls ?? []) {
-        if (fileId) this.addCallEdge(fileId, filePath, undefined, call, importResolverMap, parsed.isTestFile);
+        if (fileId) this.addCallEdge(fileId, { file: filePath }, call, parsed.isTestFile);
       }
 
       for (const symbol of parsed.symbols) {
@@ -882,19 +903,19 @@ export class GraphBuilder {
     }
 
     for (const call of symbol.calls || []) {
-      this.addCallEdge(symbolId, filePath, symbol.type === "class" ? symbol.name : symbol.owner, call, importResolverMap, isTestFile);
+      const owner = symbol.type === "class" ? symbol.name : symbol.owner;
+      this.addCallEdge(symbolId, { file: filePath, owner, types: symbol.types, callerId: symbolId }, call, isTestFile);
     }
   }
 
   private addCallEdge(
     fromSymbolId: string,
-    filePath: string,
-    owner: string | undefined,
+    site: CallSite,
     call: ParsedCall,
-    importResolverMap: Map<string, { resolvedFilePath: string; exportName: string }>,
     isTestFile: boolean,
   ): void {
-    const localTarget = this.resolveCall(call, filePath, owner, importResolverMap, fromSymbolId);
+    const localTarget = this.resolveCall(call, site);
+    if (!localTarget && call.name === "super") return; // a base class outside the project
 
     if (localTarget) {
       this.graph.addEdge(
@@ -913,7 +934,7 @@ export class GraphBuilder {
           [call.location],
           {
             ...(call.fullName !== call.name && { fullName: call.fullName }),
-            ...(importResolverMap.has(call.name) && { resolvedViaImport: true }),
+            ...(this.importMaps.get(site.file)?.has(call.name) && { resolvedViaImport: true }),
           },
         ),
       );
@@ -963,38 +984,16 @@ export class GraphBuilder {
    * Finds the definition a call refers to, or undefined when it is genuinely ambiguous.
    * A missing edge is honest; an edge to the wrong function misleads whoever reads the graph.
    */
-  private resolveCall(
-    call: ParsedCall,
-    filePath: string,
-    owner: string | undefined,
-    importResolverMap: Map<string, { resolvedFilePath: string; exportName: string }>,
-    callerId: string,
-  ): string | undefined {
+  private resolveCall(call: { name: string; fullName: string }, site: CallSite, depth = 0): string | undefined {
+    const { file: filePath, owner, types } = site;
     const family = languageFamily(filePath);
-    let candidates = (this.symbolsByName.get(call.name) ?? []).filter((c) => languageFamily(c.file) === family);
+    let candidates = this.named(call.name, family);
     // C and C++: a header only declares the function, so prefer the file that defines it.
     const definitions = family === ".c" ? candidates.filter((c) => !/\.h(h|pp|xx)?$/i.test(c.file)) : [];
     if (definitions.length > 0) candidates = definitions;
-    const imported = this.importedFiles.get(filePath);
-    const dir = path.dirname(filePath);
+    const importMap = this.importMaps.get(filePath);
+    const pick = (options: SymbolCandidate[]) => this.closest(options, filePath);
 
-    // The closest scope with a match decides; overloads of one method count as one match.
-    const pick = (options: SymbolCandidate[]): string | undefined => {
-      const scopes = [
-        (c: SymbolCandidate) => c.file === filePath,
-        (c: SymbolCandidate) => Boolean(imported?.has(c.file)),
-        (c: SymbolCandidate) => path.dirname(c.file) === dir,
-        (c: SymbolCandidate) => !this.parsedFiles.get(c.file)?.isTestFile,
-      ];
-      for (const scope of scopes) {
-        const hits = options.filter(scope);
-        if (hits.length === 0) continue;
-        return new Set(hits.map((c) => `${c.file}::${c.owner ?? ""}`)).size === 1 ? hits[0].id : undefined;
-      }
-      return undefined;
-    };
-
-    const basesOf = (type: TypeRef) => (type.file && this.baseTypes.get(`${type.file}::${type.name}`)) || this.baseTypes.get(type.name) || [];
     /** The method on a type, or the closest one it inherits. */
     const ofType = (type: TypeRef): string | undefined => {
       const seen = new Set<string>();
@@ -1007,30 +1006,49 @@ export class GraphBuilder {
           const found = pick(inFile.length > 0 ? inFile : methods);
           if (found) return found;
         }
-        level = level.flatMap(basesOf).filter((base) => !seen.has(base.name));
+        level = level.flatMap((ref) => this.basesOf(ref)).filter((base) => !seen.has(base.name));
       }
       return undefined;
     };
 
+    if (call.fullName === "super") {
+      const base = owner ? this.basesOf({ name: owner, file: filePath })[0] : undefined;
+      const classes = base ? this.named(base.name, family).filter((c) => c.type === "class") : [];
+      return pick(base?.file ? classes.filter((c) => c.file === base.file) : classes);
+    }
     if (call.fullName === `this.${call.name}`) return owner ? ofType({ name: owner, file: filePath }) : undefined;
 
     const qualifiers = call.fullName.split(".").slice(0, -1);
     const receiver = qualifiers[qualifiers.length - 1];
     if (receiver === "super") {
-      for (const base of owner ? basesOf({ name: owner, file: filePath }) : []) {
+      for (const base of owner ? this.basesOf({ name: owner, file: filePath }) : []) {
         const found = ofType(base);
         if (found) return found;
       }
       return undefined;
     }
-    if (this.externalNames.get(filePath)?.has(qualifiers[0] ?? call.name)) return undefined;
+
     if (receiver) {
-      const receiverImport = importResolverMap.get(receiver);
+      // When the code says what the receiver is, believe it, even if that means "not ours".
+      const type = this.typeOfChain(qualifiers, site, depth);
+      if (type) return ofType(type);
+      if (type === null) return undefined;
+    } else if (types && Object.prototype.hasOwnProperty.call(types, call.name)) {
+      return undefined; // a parameter or local variable that happens to share a function's name
+    }
+    if (this.externalNames.get(filePath)?.has(qualifiers[0] ?? call.name)) return undefined;
+
+    if (receiver) {
+      // `import * as util` says exactly which file `util.x()` is in.
+      const moduleFile = this.moduleAliases.get(filePath)?.get(receiver);
+      const aliased = moduleFile && qualifiers.length === 1 && pick(candidates.filter((c) => !c.owner && c.file === moduleFile));
+      if (aliased) return aliased;
+
+      const receiverImport = importMap?.get(receiver);
       const found = ofType(receiverImport ? { name: receiverImport.exportName, file: receiverImport.resolvedFilePath } : { name: receiver });
       if (found) return found;
       if (family === "js" && qualifiers.length === 1 && !receiverImport && JS_GLOBALS.has(receiver)) return undefined;
 
-      const moduleFile = this.moduleAliases.get(filePath)?.get(receiver);
       const functions = candidates.filter((c) => !c.owner);
       let inModule = moduleFile && pick(functions.filter((c) => c.file === moduleFile));
       // `a.b.run()` prefers a/b.py over any other b.py. Go packages are directories, not files.
@@ -1042,16 +1060,172 @@ export class GraphBuilder {
         }));
       }
       if (inModule) return inModule;
+      if (COMMON_METHODS.has(call.name)) return undefined;
       // `this.graph.findPath()` inside findPath() delegates to another class, not to itself.
-      return COMMON_METHODS.has(call.name) ? undefined : pick(candidates.filter((c) => c.owner && c.id !== callerId));
+      const methods = candidates.filter((c) => c.owner && c.id !== site.callerId);
+      return pick(methods) ?? this.sharedBaseMethod(methods);
     }
 
-    const direct = importResolverMap.get(call.name);
+    const direct = importMap?.get(call.name);
     const directId = direct && this.symbolIdMap.get(`${direct.resolvedFilePath}::${direct.exportName}`);
     if (directId) return directId;
-    // Java, C#, Ruby and friends call their own methods without `this`.
-    const implicitThis = owner && ![".py", ".go", ".rs", ".php", "js"].includes(family) ? ofType({ name: owner, file: filePath }) : undefined;
+    // Java, C#, Ruby and friends call their own methods without `this`, and so do functions in a TypeScript namespace.
+    const implicitThis = owner && ![".py", ".go", ".rs", ".php"].includes(family)
+      ? family === "js" ? pick(candidates.filter((c) => c.owner === owner && c.type === "function")) : ofType({ name: owner, file: filePath })
+      : undefined;
     return implicitThis ?? pick(candidates.filter((c) => !c.owner || c.type === "class"));
+  }
+
+  private named(name: string, family: string): SymbolCandidate[] {
+    return (this.symbolsByName.get(name) ?? []).filter((c) => languageFamily(c.file) === family);
+  }
+
+  /** The closest scope with a match decides; overloads of one method count as one match. */
+  private closest(options: SymbolCandidate[], filePath: string): string | undefined {
+    const imported = this.importedFiles.get(filePath);
+    const dir = path.dirname(filePath);
+    const scopes = [
+      (c: SymbolCandidate) => c.file === filePath,
+      (c: SymbolCandidate) => Boolean(imported?.has(c.file)),
+      (c: SymbolCandidate) => path.dirname(c.file) === dir,
+      (c: SymbolCandidate) => !this.parsedFiles.get(c.file)?.isTestFile,
+    ];
+    for (const scope of scopes) {
+      const hits = options.filter(scope);
+      if (hits.length === 0) continue;
+      return new Set(hits.map((c) => `${c.file}::${c.owner ?? ""}`)).size === 1 ? hits[0].id : undefined;
+    }
+    return undefined;
+  }
+
+  /** When every candidate overrides one base method, that method is what an untyped call refers to. */
+  private sharedBaseMethod(methods: SymbolCandidate[]): string | undefined {
+    if (methods.length < 2) return undefined;
+    const inherits = (method: SymbolCandidate, base: SymbolCandidate): boolean => {
+      const seen = new Set<string>();
+      const queue = [{ name: method.owner!, file: method.file } as TypeRef];
+      while (queue.length > 0) {
+        const type = queue.pop()!;
+        if (type.name === base.owner && (!type.file || type.file === base.file)) return true;
+        if (seen.has(type.name)) continue;
+        seen.add(type.name);
+        queue.push(...this.basesOf(type));
+      }
+      return false;
+    };
+    return methods.find((base) => methods.every((method) => inherits(method, base)))?.id;
+  }
+
+  private basesOf(type: TypeRef): TypeRef[] {
+    return (type.file && this.baseTypes.get(`${type.file}::${type.name}`)) || this.baseTypes.get(type.name) || [];
+  }
+
+  /**
+   * The type of `a.b.c`, following fields. Undefined when the code does not say; null when
+   * it does and the type is not defined in this project.
+   */
+  private typeOfChain(chain: string[], site: CallSite, depth: number): TypeRef | null | undefined {
+    if (depth > 8) return undefined;
+    const [first, ...fields] = chain;
+    const has = (hints: TypeHints | undefined): hints is TypeHints => Boolean(hints) && Object.prototype.hasOwnProperty.call(hints, first);
+    let type: TypeRef | null | undefined;
+    if (first === "this") {
+      type = site.owner ? { name: site.owner, file: site.file } : undefined;
+    } else if (has(site.types)) {
+      type = this.evaluate(site.types[first], site, depth + 1);
+    } else {
+      const declaredIn = this.moduleVariableFile(first, site.file);
+      if (declaredIn) type = this.evaluate(this.parsedFiles.get(declaredIn.file)!.types![declaredIn.name], { file: declaredIn.file }, depth + 1);
+    }
+    for (const field of fields) {
+      if (!type) return type;
+      type = this.fieldType(type, field, depth + 1);
+    }
+    return type;
+  }
+
+  private moduleVariableFile(name: string, filePath: string): { file: string; name: string } | undefined {
+    const files = this.moduleVariables.get(name) ?? [];
+    if (files.includes(filePath)) return { file: filePath, name };
+    if (languageFamily(filePath) === ".go") {
+      const inPackage = files.find((file) => path.dirname(file) === path.dirname(filePath));
+      return inPackage ? { file: inPackage, name } : undefined;
+    }
+    const source = this.importMaps.get(filePath)?.get(name);
+    if (!source) return undefined;
+    const declared = this.moduleVariables.get(source.exportName) ?? [];
+    // An index file may only pass the variable on, so accept the one file that declares it.
+    const file = declared.includes(source.resolvedFilePath) ? source.resolvedFilePath : declared.length === 1 ? declared[0] : undefined;
+    return file ? { file, name: source.exportName } : undefined;
+  }
+
+  /** Resolves a type expression written by parser/type-hints.ts. */
+  private evaluate(expression: string, site: CallSite, depth: number): TypeRef | null | undefined {
+    if (depth > 8 || expression === "?") return undefined;
+    const [head, ...fields] = expression.split("~");
+    if (head === "") return null;
+    let type: TypeRef | null | undefined;
+    if (head.startsWith("@")) {
+      type = this.typeOfChain(head.slice(1).split("."), site, depth + 1);
+    } else if (head.startsWith("()")) {
+      const [fullName, index] = head.slice(2).split("#");
+      const parts = fullName.split(".");
+      const external = this.externalNames.get(site.file)?.has(parts[0]) || (parts.length > 1 && languageFamily(site.file) === "js" && JS_GLOBALS.has(parts[0]));
+      if (external) return null;
+      const target = this.resolveCall({ name: parts[parts.length - 1], fullName }, site, depth + 1);
+      const callee = target ? this.named(parts[parts.length - 1], languageFamily(site.file)).find((c) => c.id === target) : undefined;
+      if (!callee) return undefined;
+      if (callee.type === "class") type = { name: callee.symbol.name, file: callee.file };
+      else {
+        const returned = returnedType(callee.symbol.returnType, Number(index ?? 0));
+        type = ["Self", "this", "self"].includes(returned) && callee.owner
+          ? { name: callee.owner, file: callee.file }
+          : this.evaluate(returned, { file: callee.file }, depth + 1);
+      }
+    } else {
+      type = this.namedType(head, site.file, depth + 1);
+    }
+    for (const field of fields) {
+      if (!type) return type;
+      type = this.fieldType(type, field, depth + 1);
+    }
+    return type;
+  }
+
+  /** The project type a written name refers to, or null when it comes from elsewhere. */
+  private namedType(written: string, filePath: string, depth: number): TypeRef | null | undefined {
+    const parts = written.split(".");
+    const name = parts[parts.length - 1];
+    if (this.externalNames.get(filePath)?.has(parts[0])) return null;
+    const family = languageFamily(filePath);
+    const source = this.importMaps.get(filePath)?.get(parts[0]);
+    const declared = this.named(parts.length === 1 && source ? source.exportName : name, family)
+      .filter((c) => ["class", "interface", "type", "enum"].includes(c.type));
+    if (declared.length === 0) return null;
+    const imported = this.importedFiles.get(filePath);
+    const found = declared.find((c) => c.file === (source?.resolvedFilePath ?? filePath))
+      ?? (parts.length > 1 && family === ".go" ? declared.find((c) => path.basename(path.dirname(c.file)) === parts[0]) : undefined)
+      ?? declared.find((c) => imported?.has(c.file))
+      ?? declared.find((c) => path.dirname(c.file) === path.dirname(filePath))
+      ?? (declared.length === 1 ? declared[0] : undefined);
+    if (!found) return undefined;
+    const alias = found.symbol.fields?.["="];
+    return alias !== undefined ? this.evaluate(alias, { file: found.file }, depth + 1) : { name: found.symbol.name, file: found.file };
+  }
+
+  private fieldType(type: TypeRef, field: string, depth: number, seen = new Set<string>()): TypeRef | null | undefined {
+    if (seen.has(type.name)) return undefined;
+    seen.add(type.name);
+    const declared = (this.symbolsByName.get(type.name) ?? []).find((c) => ["class", "interface", "type"].includes(c.type) && (!type.file || c.file === type.file));
+    const fields = declared?.symbol.fields;
+    if (declared && fields && Object.prototype.hasOwnProperty.call(fields, field)) {
+      return this.evaluate(fields[field], { file: declared.file, owner: type.name }, depth + 1);
+    }
+    for (const base of this.basesOf(type)) {
+      const inherited = this.fieldType(base, field, depth + 1, seen);
+      if (inherited !== undefined) return inherited;
+    }
+    return undefined;
   }
 
   /** `from package import a, b` may name several module files; give each its own import. */

@@ -114,6 +114,33 @@ describe('Cross-file links by language', () => {
     expect(calls.filter((call) => /parse|toLowerCase|Main.find$/.test(call.split(' -> ')[1]))).toEqual([]);
   });
 
+  it('uses written types to find the right method', async () => {
+    const graph = await build({
+      'types.ts': 'export interface Cxt { gen: Gen }\nexport class Gen { add() {} close() {} }\nexport class Other { add() {} close() {} }\nexport function make(): Gen { return new Gen(); }\n',
+      'use.ts': "import { Cxt, Gen, make } from './types';\nexport class Job {\n  constructor(private gen: Gen) {}\n  viaField() { this.gen.add(); }\n}\nexport function viaParam(cxt: Cxt) { cxt.gen.close(); }\nexport function viaDestructuring({ gen }: Cxt) { gen.add(); }\nexport function viaReturn() { const g = make(); g.close(); }\nexport function notOurs(list: string[], add: () => void) { list.add(); add(); }\n",
+      'srv/a.go': 'package srv\n\ntype Header map[string]string\n\nfunc (h Header) Set(k string) {}\n\ntype Request struct{ Header Header }\n\nfunc NewRequest() (*Request, error) { return nil, nil }\n\ntype Wrapped struct{ *Request }\n\nfunc (r *Request) Close() {}\n',
+      'srv/b.go': 'package srv\n\ntype Cache struct{}\n\nfunc (c *Cache) Set(k string) {}\n\nfunc handle(r *Request, w Wrapped) {\n\tr.Header.Set("a")\n\tw.Close()\n\tq, _ := NewRequest()\n\tq.Close()\n}\n',
+      'py/s.py': 'class Conn:\n    def send(self):\n        pass\n\nclass Fake:\n    def send(self):\n        pass\n\nclass Client:\n    def __init__(self, conn: Conn):\n        self.conn = None\n        self.conn = conn\n    def go(self):\n        self.conn.send()\n',
+    });
+    const calls = links(graph, 'CALLS');
+    for (const expected of [
+      'use.ts#Job.viaField -> types.ts#Gen.add', 'use.ts#viaParam -> types.ts#Gen.close', 'use.ts#viaDestructuring -> types.ts#Gen.add',
+      'use.ts#viaReturn -> types.ts#Gen.close', 'srv/b.go#handle -> srv/a.go#Header.Set', 'srv/b.go#handle -> srv/a.go#Request.Close',
+      'py/s.py#Client.go -> py/s.py#Conn.send',
+    ]) expect(calls).toContain(expected);
+    expect(calls.filter((call) => /Other|Fake|Cache|^use.ts#notOurs/.test(call))).toEqual([]);
+  });
+
+  it('finds template tags, namespace functions and super()', async () => {
+    const graph = await build({
+      'lib.ts': 'export function sql(parts: TemplateStringsArray) { return parts; }\nexport namespace util {\n  export const clean = (x: string) => trim(x);\n  export function trim(x: string) { return x; }\n}\nexport class Base { constructor() {} }\n',
+      'app.ts': "import { sql, util, Base } from './lib';\nexport function query() { return sql`select 1`; }\nexport function tidy() { return util.clean('a'); }\nexport class App extends Base { constructor() { super(); } }\n",
+    });
+    expect(links(graph, 'CALLS').sort()).toEqual([
+      'app.ts#App -> lib.ts#Base', 'app.ts#query -> lib.ts#sql', 'app.ts#tidy -> lib.ts#util.clean', 'lib.ts#util.clean -> lib.ts#util.trim',
+    ]);
+  });
+
   it('leaves ambiguous calls unresolved instead of guessing', async () => {
     const graph = await build({
       'a.py': 'class A:\n    def render(self):\n        pass\n',

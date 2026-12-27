@@ -12,10 +12,12 @@
 - The database is less than half the size. Existing ones are upgraded automatically, once
 - Symbol IDs no longer depend on line numbers
 - Binary files and files over 2 MB are skipped
-- MCP answers are compact and name every symbol with its file and lines; `project_path` defaults to the current folder
+- MCP answers are plain text grouped by file instead of JSON, about a third of the size, and name every symbol with its file and lines; `project_path` defaults to the current folder
 - `callers` and `callees` return direct calls only, for every definition with that name. Use `impact` for indirect ones
 - AI exports contain the most-used code instead of an alphabetical slice, use short IDs, and stay within `--max-tokens`
 - Ambiguous calls are left unresolved instead of linked to the first match
+- Calls follow written types (parameters, fields, return values), so `cxt.gen.add()` reaches the right class, and calls on types from outside the project are no longer guessed
+- `update` rebuilds the graph once after an upgrade that changes how links are found
 - **New UI**: one toolbar, separated folder groups, an Insights panel that loads by itself, search across every symbol, working light mode, and blast radius/paths in the main graph
 - **The graph server listens on 127.0.0.1 by default.** Set `HOST` to change it (production, Render and proxied deployments still listen on all interfaces)
 - `.env` files, private keys and lockfiles are never indexed
@@ -31,6 +33,7 @@
 - `index` crashed when `networkx` or Python was missing, and on Haskell data types
 - Parallel parsing started one worker per file and was slower than parsing sequentially
 - Dead-code results listed unresolved calls and exported functions
+- Template tags, `super()`, functions in TypeScript namespaces and calls through `self.field` were missed or misplaced
 - `this.method()`, `Class.method()`, constructor calls, JSX usage and lazy `import()` now resolve correctly
 - CSS, HTML, JSON, YAML, TOML, Bash, Swift, Dart, Lua and similar files were dropped from the graph
 - C# `using` statements were ignored

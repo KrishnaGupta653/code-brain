@@ -349,6 +349,12 @@ export interface ParsedSymbol {
   metadata?: Record<string, unknown>;
   params?: ParsedParam[];     // for function/method
   returnType?: string;        // for function/method; 'unknown' if not annotated
+  /** Types of parameters and variables inside a function; see parser/type-hints.ts */
+  types?: Record<string, string>;
+  /** Go: embedded types, whose methods this type also has */
+  embeds?: string[];
+  /** Types of the fields of a class or interface */
+  fields?: Record<string, string>;
   bodyText?: string;          // Full source text of the function/method body, if captured by parser
 }
 
@@ -357,6 +363,8 @@ export interface ParsedFile {
   language: string;
   hash: string;
   symbols: ParsedSymbol[];
+  /** Types of module-level variables */
+  types?: Record<string, string>;
   /** Calls made outside any function or class */
   calls?: ParsedCall[];
   imports: ParsedImport[];

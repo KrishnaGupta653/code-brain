@@ -4,6 +4,7 @@
  * then pass them through `addTreeFacts`.
  */
 import Parser from 'tree-sitter';
+import { treeHints } from './type-hints.js';
 import { ParsedCall, ParsedFile, ParsedImport, ParsedImportBinding, ParsedSymbol, SourceSpan } from '../types/models.js';
 
 type Node = Parser.SyntaxNode;
@@ -28,6 +29,7 @@ const CALL_TYPES = [
 // Parsed as calls, but they are declarations or keywords.
 const NOT_CALLS = new Set([
   'def', 'defp', 'defmodule', 'defmacro', 'defstruct', 'defimpl', 'defprotocol', 'alias', 'import', 'use', 'require', 'if', 'unless', 'case', 'cond', 'with', 'for',
+  'super', // Python's super() only finds the parent; the method called on it is the real call
   'require_relative', 'include', 'extend', 'attr_accessor', 'attr_reader', 'attr_writer', 'private', 'public', 'protected',
 ]);
 
@@ -48,6 +50,7 @@ export function addTreeFacts(file: ParsedFile, root: Node): ParsedFile {
     (symbol ? (symbol.calls ??= []) : topLevel).push(call);
   }
   file.calls = topLevel;
+  addTypeHints(file, root);
 
   file.imports = extractImports(file.language, root, file.path) ?? file.imports;
   return file;
@@ -96,6 +99,29 @@ function matchEnclosing<T extends { location: SourceSpan }>(
     }
     return [item, undefined];
   });
+}
+
+function addTypeHints(file: ParsedFile, root: Node): void {
+  const hints = treeHints(file.language, root).map((hint) => ({ ...hint, location: span(hint.node, file.path) }));
+  const functions = file.symbols.filter((symbol) => ['function', 'method'].includes(symbol.type));
+  const types = file.symbols.filter((symbol) => ['class', 'interface', 'type'].includes(symbol.type));
+  const add = (target: Record<string, string>, name: string, type: string) => {
+    target[name] = Object.prototype.hasOwnProperty.call(target, name) && target[name] !== type ? '?' : type;
+  };
+  file.types = {};
+  for (const [hint, symbol] of matchEnclosing(hints.filter((item) => !item.field), functions)) {
+    add(symbol ? (symbol.types ??= {}) : file.types, hint.name, hint.type);
+  }
+  const fields = hints.filter((item) => item.field);
+  const enclosing = new Map(matchEnclosing(fields, functions));
+  for (const [hint, symbol] of matchEnclosing(fields, types)) {
+    if (!symbol) continue;
+    // `self.store = store` has whatever type the parameter was given.
+    const parameter = hint.type.match(/^@(\w+)$/)?.[1];
+    const type = (parameter && enclosing.get(hint)?.types?.[parameter]) || hint.type;
+    if (hint.name.startsWith('<')) (symbol.embeds ??= []).push(type);
+    add((symbol.fields ??= {}), hint.name.replace('<', ''), type);
+  }
 }
 
 function addOwners(file: ParsedFile, root: Node): void {
@@ -226,7 +252,9 @@ function describeCallee(node: Node): { name: string; fullName: string } | null {
   if (!prefix) return { name, fullName: name };
   if (SELF.test(prefix)) return { name, fullName: `this.${name}` };
   if (/^(super|base|parent)(\(.*\))?$/.test(prefix)) return { name, fullName: `super.${name}` };
-  return { name, fullName: /^[$@\w.]+$/.test(prefix) ? `${prefix.replace(/[$@]/g, '')}.${name}` : `(…).${name}` };
+  // `self.store.save()` reads the same as `this.store.save()`.
+  const receiver = prefix.replace(/[$@]/g, '').replace(/^(self|Self|cls)(?=\.)/, 'this');
+  return { name, fullName: /^[$@\w.]+$/.test(prefix) ? `${receiver}.${name}` : `(…).${name}` };
 }
 
 /** Imports for languages whose own parser misses details; null keeps the parser's result. */

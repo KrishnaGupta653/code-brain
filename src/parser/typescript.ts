@@ -2,6 +2,7 @@ import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import ts from "typescript";
+import { addTypeScriptHints } from "./type-hints.js";
 import {
   ParsedCall,
   ParsedExport,
@@ -402,6 +403,42 @@ export class TypeScriptParser {
           continue;
         }
 
+        if (ts.isModuleDeclaration(statement) && statement.body && ts.isModuleBlock(statement.body)) {
+          const owner = statement.name.text;
+          for (const member of statement.body.statements) {
+            const functions = ts.isFunctionDeclaration(member) && member.name
+              ? [{ name: member.name.text, node: member as ts.Node, body: member.body as ts.Node | undefined, signature: member as ts.FunctionDeclaration | ts.ArrowFunction | ts.FunctionExpression }]
+              : ts.isVariableStatement(member)
+                ? member.declarationList.declarations.flatMap((declaration) => {
+                    const value = declaration.initializer;
+                    return ts.isIdentifier(declaration.name) && value && (ts.isArrowFunction(value) || ts.isFunctionExpression(value))
+                      ? [{ name: declaration.name.text, node: declaration as ts.Node, body: value.body as ts.Node | undefined, signature: value }] : [];
+                  })
+                : [];
+            for (const { name, node, body, signature } of functions) {
+              addSymbol({
+                name,
+                type: "function",
+                location: this.createSpan(filePath, sourceFile, node.getStart(sourceFile), node.getEnd()),
+                owner,
+                calls: this.extractCallsFromNode(body, filePath, sourceFile),
+                isExported: this.isNodeExported(member),
+                params: this.extractParameters(signature, sourceFile),
+                returnType: this.extractReturnType(signature, sourceFile),
+              });
+            }
+          }
+          if (this.isNodeExported(statement)) {
+            addExport({
+              name: owner,
+              exportedName: owner,
+              location: this.createSpan(filePath, sourceFile, statement.getStart(sourceFile), statement.getEnd()),
+              kind: "named",
+            });
+          }
+          continue;
+        }
+
         if (ts.isInterfaceDeclaration(statement)) {
           const name = statement.name.text;
           const isExported = this.isNodeExported(statement);
@@ -653,7 +690,7 @@ export class TypeScriptParser {
         entryPoints.add(path.basename(filePath));
       }
 
-      return {
+      const parsed: ParsedFile = {
         path: filePath,
         language: this.getLanguage(filePath),
         hash: crypto.createHash("sha256").update(content).digest("hex"),
@@ -664,6 +701,8 @@ export class TypeScriptParser {
         isTestFile,
         isConfigFile,
       };
+      addTypeScriptHints(parsed, sourceFile);
+      return parsed;
     } catch (error) {
       throw new ParserError(`Failed to parse file: ${filePath}`, error);
     }
@@ -957,9 +996,12 @@ export class TypeScriptParser {
       const isComponent =
         (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
         /^[A-Z]/.test(node.tagName.getText(sourceFile));
-      if (ts.isNewExpression(node) || isComponent) {
+      // A template tag is a call too: sql`...`
+      if (ts.isNewExpression(node) || ts.isTaggedTemplateExpression(node) || isComponent) {
         const normalized = this.normalizeCallExpression(
-          ts.isNewExpression(node) ? node.expression : (node as ts.JsxOpeningLikeElement).tagName as ts.Expression,
+          ts.isNewExpression(node) ? node.expression
+            : ts.isTaggedTemplateExpression(node) ? node.tag
+            : (node as ts.JsxOpeningLikeElement).tagName as ts.Expression,
           sourceFile,
         );
         if (normalized) {
@@ -998,10 +1040,15 @@ export class TypeScriptParser {
       };
     }
 
+    if (expression.kind === ts.SyntaxKind.SuperKeyword) {
+      return { name: "super", fullName: "super" };
+    }
+
     if (ts.isPropertyAccessExpression(expression)) {
       return {
         name: expression.name.text,
-        fullName: expression.getText(sourceFile),
+        // `a?.b!.c()` calls the same method as `a.b.c()`
+        fullName: expression.getText(sourceFile).replace(/\s+/g, "").replace(/[?!](?=\.)/g, ""),
       };
     }
 

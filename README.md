@@ -13,7 +13,7 @@
 
 ### The Solution
 - **Structured graph:** Nodes (symbols) + Edges (relationships)
-- **Short answers:** "who calls this?" takes about 200 tokens instead of the 6,000 to 68,000 needed to read the matching files ([benchmarks](docs/BENCHMARKS.md))
+- **Short answers:** "who calls this?" takes about 50 to 80 tokens instead of the 7,000 to 68,000 needed to read the matching files ([benchmarks](docs/BENCHMARKS.md))
 - **Quick updates:** Only what changed is written, and an open UI refreshes itself
 - **AI-optimized:** Hierarchical exports with importance ranking
 
@@ -143,12 +143,12 @@ Median tokens to answer "who calls this function?", over 100 functions per proje
 
 | Project | code-brain | Search results | Reading the matching files |
 |---|---|---|---|
-| Zod | 215 | 366 | 68,215 |
-| Ajv | 161 | 154 | 6,427 |
-| Python standard library (part) | 170 | 109 | 18,900 |
-| Go `net/http` and others | 207 | 189 | 33,560 |
+| Zod | 82 | 366 | 68,215 |
+| Ajv | 56 | 166 | 6,933 |
+| Python standard library (part) | 71 | 140 | 19,951 |
+| Go `net/http` and others | 67 | 198 | 39,075 |
 
-The answers are about as short as search results, but name the calling function and leave out false matches. Against the TypeScript compiler, 88% (Zod) and 99% (Ajv) of the calls found are correct, and 80 to 92% of all calls are found.
+The answers also name the calling function and leave out false matches. Checked against the Go and TypeScript compilers on code not used for tuning, 99% of the calls found are correct, and 93% (Go) and 99% (TypeScript) of all calls are found. Python is less certain, because its code rarely states types.
 
 [docs/BENCHMARKS.md](docs/BENCHMARKS.md) has the full results, the method, its limits and how to run it on your own code.
 

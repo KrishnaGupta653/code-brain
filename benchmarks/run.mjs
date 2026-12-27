@@ -14,7 +14,7 @@ import { SQLiteStorage } from '../dist/storage/index.js';
 import { QueryEngine } from '../dist/retrieval/query.js';
 import { ExportEngine } from '../dist/retrieval/export.js';
 import { ImpactTracer } from '../dist/retrieval/impact-tracer.js';
-import { describeNode } from '../dist/mcp/server.js';
+import { describeCalls, describeImpact } from '../dist/mcp/format.js';
 import { getDbPath, normalizeProjectRoot } from '../dist/utils/index.js';
 
 const SAMPLE = 100;
@@ -22,7 +22,7 @@ const SAMPLE = 100;
 /**
  * Approximates a BPE tokenizer: every punctuation mark is a token, words are split about
  * every six characters. Counting characters instead would flatter JSON, which is mostly
- * punctuation, and code-brain answers in JSON.
+ * punctuation, and code-brain's exports are JSON.
  */
 function tokens(text) {
   let count = 0;
@@ -66,17 +66,13 @@ function measureReading(root) {
         hitFiles.add(file);
       });
     }
-    const answer = engine.findDefinitions(node.name).map((definition) => ({
-      definition: describeNode(definition, root),
-      callers: engine.getDirectCalls(definition.id, 'callers').map(({ node: caller, lines }) => ({ ...describeNode(caller, root), callLines: lines })),
-    }));
+    const answer = describeCalls(engine.findDefinitions(node.name).map((definition) => ({ definition, calls: engine.getDirectCalls(definition.id, 'callers') })), 'callers', root);
     const impact = new ImpactTracer(graph).analyzeImpact(node.id, { maxDepth: 5, includeIndirect: true });
-    const affected = [...impact.directImpact, ...impact.transitiveImpact];
     return {
       grep: tokens(hits.join('\n')),
       files: [...hitFiles].reduce((sum, file) => sum + fileTokens.get(file), 0),
-      callers: tokens(JSON.stringify(answer)),
-      impact: tokens(JSON.stringify(affected.map((n) => describeNode(n, root)))),
+      callers: tokens(answer),
+      impact: tokens(describeImpact(impact, root)),
       impactFiles: [...impact.affectedFiles].reduce((sum, file) => sum + (fileTokens.get(file) ?? 0), 0),
     };
   });
