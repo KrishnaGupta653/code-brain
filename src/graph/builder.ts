@@ -1,5 +1,4 @@
 import fs from "fs";
-import os from "os";
 import path from "path";
 import { GraphModel, createGraphEdge, createGraphNode } from "./model.js";
 import { SemanticAnalyzer } from "./semantics.js";
@@ -10,7 +9,6 @@ import { BuildProgress, parseFilesParallel, parseFilesSequential } from "./file-
 import { enrichWithGitMetadata } from "./git-metadata.js";
 import { RelationshipBuilder } from "./relationship-builder.js";
 import { SymbolIndex } from "./symbol-index.js";
-import { ProvenanceTracker } from "../provenance/tracker.js";
 import { ParsedFile } from "../types/models.js";
 import { hashFile, logger, scanSourceFiles, stableId } from "../utils/index.js";
 
@@ -30,7 +28,6 @@ export class GraphBuilder {
   private fileHashMap: Map<string, { hash: string; language: string; size: number }> = new Map();
   private projectId = "";
   private projectRoot = "";
-  private provenanceTracker = new ProvenanceTracker();
 
   /** Pass the same cache to later builds to skip parsing files that have not changed. */
   constructor(private parseCache?: Map<string, ParsedFile>) {}
@@ -48,7 +45,6 @@ export class GraphBuilder {
     this.fileHashMap.clear();
     this.projectRoot = root;
     this.projectId = stableId("project", root);
-    this.provenanceTracker = new ProvenanceTracker(); // fresh tracker per build
 
     logger.info(`Building graph from: ${root}`);
 

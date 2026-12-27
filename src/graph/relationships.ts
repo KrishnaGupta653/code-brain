@@ -1,7 +1,6 @@
 /**
  * Relationship analyzer for understanding why edges exist.
  * Generates explanations for relationships and semantic reasons.
- * Includes cross-language edge detection for FFI calls.
  */
 
 import { GraphEdge, GraphNode } from "../types/models.js";
@@ -18,307 +17,11 @@ export interface RelationshipExplanation {
   };
 }
 
-export interface CrossLanguageCall {
-  from: GraphNode;
-  to: string; // Target function/module name
-  language: string; // Target language
-  mechanism: string; // How the call is made (subprocess, exec, JNI, etc.)
-  location: {
-    file: string;
-    line: number;
-  };
-}
-
 export class RelationshipAnalyzer {
   private graph: GraphModel;
 
   constructor(graph: GraphModel) {
     this.graph = graph;
-  }
-
-  /**
-   * Detect cross-language calls in the codebase.
-   * Returns edges that represent calls between different languages.
-   * 
-   * TODO: Re-enable when parsers capture bodyText in ParsedSymbol.
-   * Currently all calls return empty because location.text is declaration-only.
-   */
-  detectCrossLanguageCalls(): CrossLanguageCall[] {
-    const calls: CrossLanguageCall[] = [];
-    const nodes = this.graph.getNodes();
-
-    for (const node of nodes) {
-      // Skip non-code nodes
-      if (!['function', 'method', 'file'].includes(node.type)) {
-        continue;
-      }
-
-      const language = this.detectLanguage(node);
-      if (!language) continue;
-
-      // Check for cross-language patterns in the node
-      const crossCalls = this.detectCrossLanguageInNode(node, language);
-      calls.push(...crossCalls);
-    }
-
-    return calls;
-  }
-
-  /**
-   * Detect language from node metadata or file extension.
-   */
-  private detectLanguage(node: GraphNode): string | null {
-    const file = node.location?.file;
-    if (!file) return null;
-
-    if (file.endsWith('.ts') || file.endsWith('.tsx') || file.endsWith('.js') || file.endsWith('.jsx')) {
-      return 'typescript';
-    } else if (file.endsWith('.py')) {
-      return 'python';
-    } else if (file.endsWith('.java')) {
-      return 'java';
-    } else if (file.endsWith('.go')) {
-      return 'go';
-    }
-
-    return null;
-  }
-
-  /**
-   * Detect cross-language calls within a node.
-   * 
-   * NOTE: Currently disabled because node.location.text only contains the declaration
-   * signature, not the function body where subprocess calls appear. This method returns
-   * zero results for every codebase until parsers capture bodyText in ParsedSymbol.
-   */
-  private detectCrossLanguageInNode(node: GraphNode, sourceLanguage: string): CrossLanguageCall[] {
-    // location.text is only the declaration signature, not the body.
-    // Body text is not currently captured by parsers.
-    // Cross-language detection requires body text — skip until parsers capture it.
-    return [];
-  }
-
-  /**
-   * Detect TypeScript calling Python via subprocess/exec.
-   */
-  private detectTypeScriptToPython(node: GraphNode, sourceText: string): CrossLanguageCall[] {
-    const calls: CrossLanguageCall[] = [];
-    
-    // Patterns: spawn('python', ...), exec('python ...'), execSync('python ...')
-    const patterns = [
-      /spawn\s*\(\s*['"]python3?['"]/g,
-      /exec\s*\(\s*['"]python3?\s+([^'"]+)['"]/g,
-      /execSync\s*\(\s*['"]python3?\s+([^'"]+)['"]/g,
-    ];
-
-    for (const pattern of patterns) {
-      const matches = sourceText.matchAll(pattern);
-      for (const match of matches) {
-        const target = match[1] || 'python_script';
-        calls.push({
-          from: node,
-          to: target,
-          language: 'python',
-          mechanism: 'subprocess',
-          location: {
-            file: node.location?.file || '',
-            line: node.location?.startLine || 0,
-          },
-        });
-      }
-    }
-
-    return calls;
-  }
-
-  /**
-   * Detect TypeScript calling Java.
-   */
-  private detectTypeScriptToJava(node: GraphNode, sourceText: string): CrossLanguageCall[] {
-    const calls: CrossLanguageCall[] = [];
-    
-    // Patterns: spawn('java', ...), exec('java ...')
-    const patterns = [
-      /spawn\s*\(\s*['"]java['"]/g,
-      /exec\s*\(\s*['"]java\s+([^'"]+)['"]/g,
-    ];
-
-    for (const pattern of patterns) {
-      const matches = sourceText.matchAll(pattern);
-      for (const match of matches) {
-        const target = match[1] || 'java_class';
-        calls.push({
-          from: node,
-          to: target,
-          language: 'java',
-          mechanism: 'subprocess',
-          location: {
-            file: node.location?.file || '',
-            line: node.location?.startLine || 0,
-          },
-        });
-      }
-    }
-
-    return calls;
-  }
-
-  /**
-   * Detect TypeScript calling Go.
-   */
-  private detectTypeScriptToGo(node: GraphNode, sourceText: string): CrossLanguageCall[] {
-    const calls: CrossLanguageCall[] = [];
-    
-    // Patterns: spawn('./binary', ...), exec('./go-binary')
-    const patterns = [
-      /spawn\s*\(\s*['"]\.\/[^'"]*['"]/g,
-      /exec\s*\(\s*['"]\.\/[^'"]+['"]/g,
-    ];
-
-    for (const pattern of patterns) {
-      const matches = sourceText.matchAll(pattern);
-      for (const match of matches) {
-        calls.push({
-          from: node,
-          to: 'go_binary',
-          language: 'go',
-          mechanism: 'subprocess',
-          location: {
-            file: node.location?.file || '',
-            line: node.location?.startLine || 0,
-          },
-        });
-      }
-    }
-
-    return calls;
-  }
-
-  /**
-   * Detect Python calling TypeScript/Node.
-   */
-  private detectPythonToTypeScript(node: GraphNode, sourceText: string): CrossLanguageCall[] {
-    const calls: CrossLanguageCall[] = [];
-    
-    // Patterns: subprocess.run(['node', ...]), subprocess.Popen(['node', ...])
-    const patterns = [
-      /subprocess\.(?:run|Popen|call)\s*\(\s*\[\s*['"]node['"]/g,
-      /subprocess\.(?:run|Popen|call)\s*\(\s*['"]node\s+([^'"]+)['"]/g,
-    ];
-
-    for (const pattern of patterns) {
-      const matches = sourceText.matchAll(pattern);
-      for (const match of matches) {
-        const target = match[1] || 'node_script';
-        calls.push({
-          from: node,
-          to: target,
-          language: 'typescript',
-          mechanism: 'subprocess',
-          location: {
-            file: node.location?.file || '',
-            line: node.location?.startLine || 0,
-          },
-        });
-      }
-    }
-
-    return calls;
-  }
-
-  /**
-   * Detect Python calling Java.
-   */
-  private detectPythonToJava(node: GraphNode, sourceText: string): CrossLanguageCall[] {
-    const calls: CrossLanguageCall[] = [];
-    
-    // Patterns: subprocess.run(['java', ...]), JPype
-    const patterns = [
-      /subprocess\.(?:run|Popen|call)\s*\(\s*\[\s*['"]java['"]/g,
-      /jpype\.JClass\s*\(\s*['"]([^'"]+)['"]/g,
-    ];
-
-    for (const pattern of patterns) {
-      const matches = sourceText.matchAll(pattern);
-      for (const match of matches) {
-        const target = match[1] || 'java_class';
-        const mechanism = pattern.source.includes('jpype') ? 'jpype' : 'subprocess';
-        calls.push({
-          from: node,
-          to: target,
-          language: 'java',
-          mechanism,
-          location: {
-            file: node.location?.file || '',
-            line: node.location?.startLine || 0,
-          },
-        });
-      }
-    }
-
-    return calls;
-  }
-
-  /**
-   * Detect Python calling Go.
-   */
-  private detectPythonToGo(node: GraphNode, sourceText: string): CrossLanguageCall[] {
-    const calls: CrossLanguageCall[] = [];
-    
-    // Patterns: subprocess.run(['./binary', ...])
-    const patterns = [
-      /subprocess\.(?:run|Popen|call)\s*\(\s*\[\s*['"]\.\/[^'"]+['"]/g,
-    ];
-
-    for (const pattern of patterns) {
-      const matches = sourceText.matchAll(pattern);
-      for (const match of matches) {
-        calls.push({
-          from: node,
-          to: 'go_binary',
-          language: 'go',
-          mechanism: 'subprocess',
-          location: {
-            file: node.location?.file || '',
-            line: node.location?.startLine || 0,
-          },
-        });
-      }
-    }
-
-    return calls;
-  }
-
-  /**
-   * Detect Java JNI calls to native code.
-   */
-  private detectJavaJNI(node: GraphNode, sourceText: string): CrossLanguageCall[] {
-    const calls: CrossLanguageCall[] = [];
-    
-    // Patterns: native keyword, System.loadLibrary
-    const patterns = [
-      /native\s+\w+\s+(\w+)\s*\(/g,
-      /System\.loadLibrary\s*\(\s*['"]([^'"]+)['"]/g,
-    ];
-
-    for (const pattern of patterns) {
-      const matches = sourceText.matchAll(pattern);
-      for (const match of matches) {
-        const target = match[1] || 'native_library';
-        calls.push({
-          from: node,
-          to: target,
-          language: 'native',
-          mechanism: 'jni',
-          location: {
-            file: node.location?.file || '',
-            line: node.location?.startLine || 0,
-          },
-        });
-      }
-    }
-
-    return calls;
   }
 
   /**
@@ -357,29 +60,29 @@ export class RelationshipAnalyzer {
       case "CALLS":
         return this.analyzeCallRelationship(edge, fromNode, toNode);
       case "CALLS_UNRESOLVED":
-        return this.analyzeUnresolvedCallRelationship(edge, fromNode, toNode);
+        return this.analyzeUnresolvedCallRelationship(fromNode, toNode);
       case "DEFINES":
-        return this.analyzeDefinesRelationship(edge, fromNode, toNode);
+        return this.analyzeDefinesRelationship(fromNode, toNode);
       case "DEPENDS_ON":
-        return this.analyzeDependencyRelationship(edge, fromNode, toNode);
+        return this.analyzeDependencyRelationship(fromNode, toNode);
       case "IMPLEMENTS":
-        return this.analyzeImplementsRelationship(edge, fromNode, toNode);
+        return this.analyzeImplementsRelationship(fromNode, toNode);
       case "EXTENDS":
-        return this.analyzeExtendsRelationship(edge, fromNode, toNode);
+        return this.analyzeExtendsRelationship(fromNode, toNode);
       case "DECORATES":
-        return this.analyzeDecoratesRelationship(edge, fromNode, toNode);
+        return this.analyzeDecoratesRelationship(fromNode, toNode);
       case "TESTS":
-        return this.analyzeTestsRelationship(edge, fromNode, toNode);
+        return this.analyzeTestsRelationship(fromNode, toNode);
       case "USES":
-        return this.analyzeUsesRelationship(edge, fromNode, toNode);
+        return this.analyzeUsesRelationship(fromNode, toNode);
       case "DOCUMENTS":
-        return this.analyzeDocumentsRelationship(edge, fromNode, toNode);
+        return this.analyzeDocumentsRelationship(fromNode, toNode);
       case "REFERENCES":
-        return this.analyzeReferencesRelationship(edge, fromNode, toNode);
+        return this.analyzeReferencesRelationship(fromNode, toNode);
       case "OWNS":
-        return this.analyzeOwnsRelationship(edge, fromNode, toNode);
+        return this.analyzeOwnsRelationship(fromNode, toNode);
       case "ENTRY_POINT":
-        return this.analyzeEntryPointRelationship(edge, fromNode, toNode);
+        return this.analyzeEntryPointRelationship(fromNode, toNode);
       default:
         return null;
     }
@@ -436,7 +139,6 @@ export class RelationshipAnalyzer {
   }
 
   private analyzeUnresolvedCallRelationship(
-    edge: GraphEdge,
     fromNode: GraphNode,
     toNode: GraphNode,
   ): RelationshipExplanation {
@@ -448,7 +150,6 @@ export class RelationshipAnalyzer {
   }
 
   private analyzeDefinesRelationship(
-    edge: GraphEdge,
     fromNode: GraphNode,
     toNode: GraphNode,
   ): RelationshipExplanation {
@@ -459,11 +160,10 @@ export class RelationshipAnalyzer {
   }
 
   private analyzeDependencyRelationship(
-    edge: GraphEdge,
     fromNode: GraphNode,
     toNode: GraphNode,
   ): RelationshipExplanation {
-    const reason = this.inferDependencyReason(fromNode, toNode);
+    const reason = this.inferDependencyReason(toNode);
     return {
       explanation: `${fromNode.name} depends on ${toNode.name} ${reason}`,
       relationshipReason: "dependency",
@@ -471,7 +171,6 @@ export class RelationshipAnalyzer {
   }
 
   private analyzeImplementsRelationship(
-    edge: GraphEdge,
     fromNode: GraphNode,
     toNode: GraphNode,
   ): RelationshipExplanation {
@@ -482,7 +181,6 @@ export class RelationshipAnalyzer {
   }
 
   private analyzeExtendsRelationship(
-    edge: GraphEdge,
     fromNode: GraphNode,
     toNode: GraphNode,
   ): RelationshipExplanation {
@@ -493,7 +191,6 @@ export class RelationshipAnalyzer {
   }
 
   private analyzeDecoratesRelationship(
-    edge: GraphEdge,
     fromNode: GraphNode,
     toNode: GraphNode,
   ): RelationshipExplanation {
@@ -504,7 +201,6 @@ export class RelationshipAnalyzer {
   }
 
   private analyzeTestsRelationship(
-    edge: GraphEdge,
     fromNode: GraphNode,
     toNode: GraphNode,
   ): RelationshipExplanation {
@@ -515,7 +211,6 @@ export class RelationshipAnalyzer {
   }
 
   private analyzeUsesRelationship(
-    edge: GraphEdge,
     fromNode: GraphNode,
     toNode: GraphNode,
   ): RelationshipExplanation {
@@ -526,7 +221,6 @@ export class RelationshipAnalyzer {
   }
 
   private analyzeDocumentsRelationship(
-    edge: GraphEdge,
     fromNode: GraphNode,
     toNode: GraphNode,
   ): RelationshipExplanation {
@@ -537,7 +231,6 @@ export class RelationshipAnalyzer {
   }
 
   private analyzeReferencesRelationship(
-    edge: GraphEdge,
     fromNode: GraphNode,
     toNode: GraphNode,
   ): RelationshipExplanation {
@@ -548,7 +241,6 @@ export class RelationshipAnalyzer {
   }
 
   private analyzeOwnsRelationship(
-    edge: GraphEdge,
     fromNode: GraphNode,
     toNode: GraphNode,
   ): RelationshipExplanation {
@@ -559,7 +251,6 @@ export class RelationshipAnalyzer {
   }
 
   private analyzeEntryPointRelationship(
-    edge: GraphEdge,
     fromNode: GraphNode,
     toNode: GraphNode,
   ): RelationshipExplanation {
@@ -622,7 +313,6 @@ export class RelationshipAnalyzer {
    * Infer the reason for a dependency relationship.
    */
   private inferDependencyReason(
-    fromNode: GraphNode,
     toNode: GraphNode,
   ): string {
     const toName = toNode.name.toLowerCase();

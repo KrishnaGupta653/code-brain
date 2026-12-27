@@ -121,8 +121,6 @@ export class RelationshipBuilder {
         continue;
       }
 
-      const importResolverMap = importResolverMaps.get(filePath) || new Map();
-
       for (const parsedImport of parsed.imports) {
         const target = this.imports.resolveImportTarget(parsedImport, filePath);
         this.graph.addEdge(

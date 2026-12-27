@@ -7,7 +7,6 @@
 import { GraphModel, createGraphNode, createGraphEdge } from './model.js';
 import { OpenAPIParser, ParsedOpenAPI, ParsedOperation } from '../parser/openapi.js';
 import { GraphQLSchemaParser, ParsedGraphQL, ParsedGraphQLOperation } from '../parser/graphql-schema.js';
-import { GraphNode } from '../types/models.js';
 import { logger, stableId } from '../utils/index.js';
 import path from 'path';
 
