@@ -363,12 +363,13 @@ export function registerGraphRoutes(app: Express, ctx: ServerContext): void {
       // Get query result (project overview or focused view)
       let queryResult;
       if (focus) {
-        const focusNode = ctx.queryEngine.resolveFocus(focus);
-        if (!focusNode) {
+        const folder = ctx.queryEngine.findFolder(focus);
+        const focusNode = folder ? undefined : ctx.queryEngine.resolveFocus(focus);
+        if (!folder && !focusNode) {
           res.status(404).json({ error: `No nodes found matching focus: ${focus}` });
           return;
         }
-        queryResult = ctx.queryEngine.findRelated(focusNode.id, 2);
+        queryResult = folder ?? ctx.queryEngine.findRelated(focusNode!.id, 2);
       } else {
         queryResult = ctx.queryEngine.getProjectOverview(160);
       }

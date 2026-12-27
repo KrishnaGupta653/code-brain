@@ -51,7 +51,7 @@ export interface EdgePattern {
   /** Optional target node filter */
   targetFilter?: NodeFilter;
   
-  /** Minimum/maximum count */
+  /** Minimum/maximum count; at least one when neither is given */
   minCount?: number;
   maxCount?: number;
 }
@@ -215,14 +215,8 @@ export class PatternQueryEngine {
 
       const count = filteredEdges.length;
 
-      // Check count constraints
-      let matchesCount = true;
-      if (pattern.minCount !== undefined && count < pattern.minCount) {
-        matchesCount = false;
-      }
-      if (pattern.maxCount !== undefined && count > pattern.maxCount) {
-        matchesCount = false;
-      }
+      const minCount = pattern.minCount ?? (pattern.maxCount === undefined ? 1 : 0);
+      const matchesCount = count >= minCount && count <= (pattern.maxCount ?? Infinity);
 
       // Return based on mustMatch flag
       return mustMatch ? matchesCount : !matchesCount;

@@ -35,6 +35,17 @@ describe('MCP server and export command', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
+  it('finds code with and without an edge type', async () => {
+    await indexCommand(dir);
+    const names = async (filter: object) => text(await start().handleQueryPattern({ project_path: dir, node_types: ['class'], ...filter }));
+    const called = await names({ has_edge_type: 'CALLS' });
+    expect(called).toContain('LoginForm');
+    expect(called).not.toContain('Cart');
+    const uncalled = await names({ not_edge_type: 'CALLS' });
+    expect(uncalled).toContain('Cart');
+    expect(uncalled).not.toContain('LoginForm');
+  });
+
   it('answers from the new index after clean and index', async () => {
     await indexCommand(dir);
     const server = start();

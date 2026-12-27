@@ -50,6 +50,13 @@
 - `chat` could drop words from the streamed answer
 - `chat` found no code for most questions unless embeddings were set up, because every word had to match
 - `query --type path` never found a path
+- `--focus <folder>` exported nothing, in the CLI, the MCP server and the UI
+- The `cbv2` export left out functions and classes. It now keeps the most used code and says when it was cut
+- Public methods in Rust, Java and C# were treated as unused, C# return types were always `void`, and `Main` was not an entry point. `find_dead_exports` no longer lists methods, which are not exported by themselves
+- MCP `query_pattern` ignored `namespace` and `has_edge_type`, and `not_edge_type` never found anything
+- The MCP server kept answering from the old index after `clean` and `index`
+- `export --model` did nothing and was removed; use `--max-tokens`
+- The VS Code extension could not be packaged, because its icon file is missing from the repository
 - `query --type cycles`, `analyze` and `detect_cycles` could overflow the stack on very long call chains
 - `fn.call(...)` and `fn.apply(...)` count as calls to `fn`
 - `assemble_context` returned mostly unrelated code. It now ranks symbols by the words they share with the task, including the comment above them, and puts tests last. In 30 questions about unfamiliar projects it found the right code in the first 10 results 23 times, up from 6
