@@ -91,6 +91,25 @@ describe('Graph server API', () => {
     expect(analyticsPayload.hubs.length).toBeGreaterThan(0);
   });
 
+  it('should report file line counts, search symbols, and trace impact by node ID', async () => {
+    const graph = await (await fetch(`${baseUrl}/api/graph?level=1`)).json();
+    const mainFile = graph.nodes.find((node: { name: string }) => node.name === 'src/main.ts');
+    expect(mainFile.metadata.lineCount).toBe(9);
+    expect(graph.nodes.some((node: { fullName?: string }) => node.fullName?.startsWith('unresolved:'))).toBe(false);
+
+    const results = await (await fetch(`${baseUrl}/api/search?q=helper`)).json();
+    const helper = results.find((node: { name: string; type: string }) => node.name === 'helper' && node.type === 'function');
+    expect(helper.file).toContain('main.ts');
+    expect(helper.degree).toBeGreaterThan(0);
+
+    const impact = await (await fetch(`${baseUrl}/api/query/impact-full?target=${helper.id}`)).json();
+    expect(impact.target.id).toBe(helper.id);
+    expect(impact.directImpact.map((node: { name: string }) => node.name)).toContain('main');
+
+    const invariants = await (await fetch(`${baseUrl}/api/analyze/invariants`)).json();
+    expect(invariants.counts).toEqual(expect.objectContaining({ errors: expect.any(Number) }));
+  });
+
   it('should reject source reads outside the project root', async () => {
     const outsideFile = path.join(testDir, '..', 'outside.ts');
     const response = await fetch(

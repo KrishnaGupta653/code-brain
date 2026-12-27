@@ -7,6 +7,9 @@ import os from 'os';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+const MIN_FILES_FOR_WORKERS = 300;
+const FILE_TIMEOUT_MS = 30_000;
+
 interface WorkerResult {
   success: boolean;
   filePath: string;
@@ -21,7 +24,7 @@ interface ProgressCallback {
 export class ParallelParser {
   private maxWorkers: number;
 
-  constructor(maxWorkers?: number) {
+  constructor(maxWorkers?: number, private minFilesForWorkers: number = MIN_FILES_FOR_WORKERS) {
     this.maxWorkers = maxWorkers || Math.max(1, os.cpus().length - 1);
   }
 
@@ -33,8 +36,9 @@ export class ParallelParser {
       return new Map();
     }
 
-    // For small batches, don't use workers (overhead not worth it)
-    if (filePaths.length < 10) {
+    // Starting a worker loads every grammar, which costs more than parsing a
+    // small batch in-process.
+    if (filePaths.length < this.minFilesForWorkers) {
       return this.parseSequential(filePaths, onProgress);
     }
 
@@ -51,96 +55,76 @@ export class ParallelParser {
       batches.push(filePaths.slice(i, i + batchSize));
     }
 
-    const workerPromises = batches.map(batch => 
-      this.processBatch(batch, filePaths.length, onProgress)
-    );
-    const batchResults = await Promise.all(workerPromises);
-
-    for (const batchResult of batchResults) {
-      for (const [filePath, result] of batchResult.results) {
-        results.set(filePath, result);
-      }
-      errors.push(...batchResult.errors);
-    }
+    let completed = 0;
+    await Promise.all(batches.map(batch =>
+      this.parseBatch(batch, (message) => {
+        completed++;
+        if (message.success && message.result) {
+          results.set(message.filePath, message.result);
+        } else {
+          const errorMsg = `Failed to parse ${message.filePath}: ${message.error || 'Unknown worker error'}`;
+          errors.push(errorMsg);
+          logger.debug(errorMsg);
+        }
+        onProgress?.(completed, filePaths.length, message.filePath, message.success ? 'parsed' : 'failed');
+      })
+    ));
 
     if (errors.length > 0) {
       logger.warn(`Failed to parse ${errors.length} files`);
-      errors.slice(0, 5).forEach(err => logger.debug(err));
     }
 
     return results;
   }
 
-  private async processBatch(
+  /**
+   * Parse a batch in one worker. If the worker hangs or crashes, the file it was
+   * on is reported as failed and a new worker continues with the rest.
+   */
+  private async parseBatch(
     filePaths: string[],
-    totalFiles: number,
-    onProgress?: ProgressCallback
-  ): Promise<{
-    results: Map<string, ParsedFile>;
-    errors: string[];
-  }> {
-    const results = new Map<string, ParsedFile>();
-    const errors: string[] = [];
-
-    for (const filePath of filePaths) {
-      try {
-        const result = await this.parseFileInWorker(filePath);
-        results.set(filePath, result);
-        if (onProgress) {
-          const current = results.size + errors.length;
-          onProgress(current, totalFiles, filePath, 'parsed');
-        }
-      } catch (error) {
-        const errorMsg = `Failed to parse ${filePath}: ${error instanceof Error ? error.message : String(error)}`;
-        errors.push(errorMsg);
-        logger.debug(errorMsg); // Add debug logging
-        if (onProgress) {
-          const current = results.size + errors.length;
-          onProgress(current, totalFiles, filePath, 'failed');
-        }
+    onResult: (message: WorkerResult) => void
+  ): Promise<void> {
+    let done = 0;
+    while (done < filePaths.length) {
+      const error = await this.runWorker(filePaths.slice(done), (message) => {
+        done++;
+        onResult(message);
+      });
+      if (done < filePaths.length) {
+        onResult({ success: false, filePath: filePaths[done], error });
+        done++;
       }
     }
-
-    return { results, errors };
   }
 
-  private parseFileInWorker(
-    filePath: string,
-  ): Promise<ParsedFile> {
-    return new Promise((resolve, reject) => {
-      const workerPath = path.join(__dirname, 'worker.js');
-      
-      const worker = new Worker(workerPath, {
-        workerData: { 
-          type: 'parse', 
-          filePath,
-        },
+  /** Resolves when the worker exits, with the reason if it stopped early. */
+  private runWorker(
+    filePaths: string[],
+    onResult: (message: WorkerResult) => void
+  ): Promise<string> {
+    return new Promise((resolve) => {
+      const worker = new Worker(path.join(__dirname, 'worker.js'), {
+        workerData: { filePaths },
       });
-
-      const timeout = setTimeout(() => {
-        worker.terminate();
-        reject(new Error(`Worker timeout for ${filePath}`));
-      }, 30000); // 30 second timeout
+      let reason = 'Worker exited early';
+      const onTimeout = () => {
+        reason = 'Worker timeout';
+        void worker.terminate();
+      };
+      let timeout = setTimeout(onTimeout, FILE_TIMEOUT_MS);
 
       worker.on('message', (message: WorkerResult) => {
         clearTimeout(timeout);
-        if (message.success && message.result) {
-          resolve(message.result);
-        } else {
-          reject(new Error(message.error || 'Unknown worker error'));
-        }
+        timeout = setTimeout(onTimeout, FILE_TIMEOUT_MS);
+        onResult(message);
       });
-
       worker.on('error', (error) => {
-        clearTimeout(timeout);
-        reject(error);
+        reason = error instanceof Error ? error.message : String(error);
       });
-
-      worker.on('exit', (code) => {
+      worker.on('exit', () => {
         clearTimeout(timeout);
-        if (code !== 0) {
-          reject(new Error(`Worker exited with code ${code}`));
-        }
+        resolve(reason);
       });
     });
   }

@@ -44,6 +44,14 @@ export interface BuildProgress {
   message: string;
 }
 
+function countLines(filePath: string): number {
+  try {
+    return fs.readFileSync(filePath, "utf-8").trimEnd().split("\n").length;
+  } catch {
+    return 0;
+  }
+}
+
 export class GraphBuilder {
   private graph: GraphModel = new GraphModel();
   private parsedFiles: Map<string, ParsedFile> = new Map();
@@ -262,6 +270,7 @@ export class GraphBuilder {
           : "Source file",
       {
         language: parsed.language,
+        lineCount: countLines(filePath),
         testFile: parsed.isTestFile,
         configFile: parsed.isConfigFile,
         entryPoints: parsed.entryPoints,
@@ -311,6 +320,7 @@ export class GraphBuilder {
           filePath,
           owner: symbol.owner,
           exported: symbol.isExported,
+          ...(symbol.isExported && { isExported: true }),
           ...(symbol.params && { params: symbol.params }),
           ...(symbol.returnType && { returnType: symbol.returnType }),
         },

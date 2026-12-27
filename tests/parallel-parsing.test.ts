@@ -53,7 +53,7 @@ export const testConstant${i} = ${i * 10};
   });
 
   it('should parse files in parallel', async () => {
-    const parser = new ParallelParser();
+    const parser = new ParallelParser(undefined, 10);
     const results = await parser.parseFiles(testFiles);
 
     expect(results.size).toBe(testFiles.length);
@@ -68,7 +68,7 @@ export const testConstant${i} = ${i * 10};
   });
 
   it('should report progress during parsing', async () => {
-    const parser = new ParallelParser();
+    const parser = new ParallelParser(undefined, 10);
     const progressUpdates: Array<{ current: number; total: number }> = [];
     
     await parser.parseFiles(testFiles, (current, total) => {
@@ -94,7 +94,7 @@ export const testConstant${i} = ${i * 10};
   });
 
   it('should use sequential parsing for small batches', async () => {
-    const parser = new ParallelParser();
+    const parser = new ParallelParser(undefined, 10);
     const smallBatch = testFiles.slice(0, 5);
     
     const progressUpdates: number[] = [];
@@ -107,7 +107,7 @@ export const testConstant${i} = ${i * 10};
   });
 
   it('should handle parsing errors gracefully', async () => {
-    const parser = new ParallelParser();
+    const parser = new ParallelParser(undefined, 10);
     const invalidFile = path.join(testDir, 'invalid.ts');
     fs.writeFileSync(invalidFile, 'this is not valid TypeScript {{{', 'utf-8');
     
@@ -125,13 +125,13 @@ export const testConstant${i} = ${i * 10};
     const cpuCount = os.cpus().length;
     const expectedWorkers = Math.max(1, cpuCount - 1);
     
-    const parser = new ParallelParser();
+    const parser = new ParallelParser(undefined, 10);
     // Parser should use cpuCount - 1 workers (verified by constructor)
     expect(parser).toBeDefined();
   });
 
   it('should parse files with different symbols correctly', async () => {
-    const parser = new ParallelParser();
+    const parser = new ParallelParser(undefined, 10);
     const results = await parser.parseFiles(testFiles);
 
     // Check first file in detail
@@ -150,13 +150,13 @@ export const testConstant${i} = ${i * 10};
   });
 
   it('should handle empty file list', async () => {
-    const parser = new ParallelParser();
+    const parser = new ParallelParser(undefined, 10);
     const results = await parser.parseFiles([]);
     expect(results.size).toBe(0);
   });
 
   it('should complete progress to 100%', async () => {
-    const parser = new ParallelParser();
+    const parser = new ParallelParser(undefined, 10);
     let finalProgress = 0;
     
     await parser.parseFiles(testFiles, (current, total) => {

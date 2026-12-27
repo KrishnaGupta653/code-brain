@@ -74,9 +74,14 @@ export class PythonDaemon extends EventEmitter {
         // Setup exit handler
         this.process.on('exit', (code, signal) => {
           logger.debug(`Python daemon exited with code ${code}, signal ${signal}`);
+          const wasReady = this.ready;
           this.ready = false;
           this.process = null;
           this.emit('exit', { code, signal });
+          if (!wasReady) {
+            clearTimeout(readyTimeout);
+            reject(new Error(`Python daemon exited during startup (code ${code})`));
+          }
           
           // Reject all pending requests
           for (const [id, pending] of this.pendingRequests) {
@@ -88,9 +93,16 @@ export class PythonDaemon extends EventEmitter {
 
         // Setup error handler
         this.process.on('error', (error) => {
-          logger.error('Python daemon error:', error);
-          this.emit('error', error);
+          logger.debug('Python daemon error:', error);
+          clearTimeout(readyTimeout);
+          this.process = null;
           reject(error);
+        });
+
+        // Python can exit before reading stdin (e.g. networkx missing); an
+        // unhandled EPIPE here would crash the whole CLI.
+        this.process.stdin?.on('error', (error) => {
+          logger.debug('Python daemon stdin error:', error);
         });
 
         // Wait for ready signal

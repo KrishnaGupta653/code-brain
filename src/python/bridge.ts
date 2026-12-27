@@ -94,7 +94,7 @@ export class PythonBridge {
       }
     }
 
-    logger.warn('Python analytics unavailable; continuing with deterministic graph only');
+    logger.warn('Python analytics unavailable; continuing with deterministic graph only (optional: python3 -m pip install networkx)');
     return this.emptyAnalytics();
   }
 
@@ -225,6 +225,12 @@ export class PythonBridge {
         clearTimeout(timeout);
         logger.debug(`Python process error for ${pythonCommand}:`, err);
         resolve({ ok: false });
+      });
+
+      // Python may exit before reading stdin (e.g. networkx missing). The 'close'
+      // handler reports that; without this listener EPIPE crashes the process.
+      python.stdin.on('error', err => {
+        logger.debug(`Python stdin error for ${pythonCommand}:`, err);
       });
 
       // Send graph data

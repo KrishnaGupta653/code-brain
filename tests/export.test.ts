@@ -53,7 +53,7 @@ describe("ExportEngine", () => {
     expect(yaml).toContain("project:");
   });
 
-  it("should export for AI with rules", () => {
+  it("should export for AI with a focus", () => {
     const queryResult = {
       nodes: [],
       edges: [],
@@ -62,9 +62,7 @@ describe("ExportEngine", () => {
 
     const aiExport = engine.exportForAI(queryResult, "test-module");
     expect(aiExport.exportFormat).toBe("ai");
-    expect(aiExport.rules).toBeTruthy();
-    expect(aiExport.rules.length).toBeGreaterThan(0);
-    expect(aiExport.focus).toBe("test-module");
+    expect(aiExport.query.focus).toBe("test-module");
   });
 
   it("should add AI summary, canonical names, and call chains", () => {

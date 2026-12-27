@@ -15,11 +15,11 @@ describe("Export Benchmark Tests", () => {
   let queryResult: QueryResult;
   let exporter: ExportEngine;
 
-  beforeAll(() => {
+  beforeAll(async () => {
     testRoot = fs.mkdtempSync(path.join(os.tmpdir(), "code-brain-export-benchmark-"));
     createBenchmarkFixtures(testRoot, 40);
 
-    const graph = new GraphBuilder().buildFromRepository(testRoot);
+    const graph = await new GraphBuilder().buildFromRepository(testRoot);
     const stats = graph.getStats();
     const project: ProjectMetadata = {
       name: "benchmark",

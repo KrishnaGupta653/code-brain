@@ -8,9 +8,15 @@ import Kotlin from 'tree-sitter-kotlin';
 import Scala from 'tree-sitter-scala';
 import Elixir from 'tree-sitter-elixir';
 import Haskell from 'tree-sitter-haskell';
+import fs from 'fs';
+import crypto from 'crypto';
+import { createRequire } from 'module';
 import Parser from 'tree-sitter';
 import { ParsedFile } from '../types/models.js';
+import { FallbackParser } from './fallback.js';
 import { GenericTreeSitterParser } from './generic-tree-sitter.js';
+
+const require = createRequire(import.meta.url);
 
 // Import dedicated parsers
 import { RustParser as RustParserImpl } from './rust.js';
@@ -196,11 +202,28 @@ function tryImport(moduleName: string): any | null {
   }
 }
 
+// Data and markup files are indexed as files only. Turning every JSON key or CSS
+// rule into a symbol would bury the code graph (package-lock.json alone has thousands).
+function parseFileOnly(filePath: string, language: string, isConfigFile: boolean): ParsedFile {
+  const content = fs.readFileSync(filePath, 'utf-8');
+  return {
+    path: filePath,
+    language,
+    hash: crypto.createHash('sha256').update(content).digest('hex'),
+    symbols: [],
+    imports: [],
+    exports: [],
+    entryPoints: [],
+    isTestFile: false,
+    isConfigFile,
+  };
+}
+
 export class SwiftParser {
   static parseFile(filePath: string): ParsedFile {
     const Swift = tryImport('tree-sitter-swift');
     if (!Swift) {
-      throw new Error('tree-sitter-swift not installed. Run: npm install tree-sitter-swift');
+      return FallbackParser.parseFile(filePath);
     }
     return GenericTreeSitterParser.parseFile(filePath, {
       language: 'swift',
@@ -222,7 +245,7 @@ export class DartParser {
   static parseFile(filePath: string): ParsedFile {
     const Dart = tryImport('tree-sitter-dart');
     if (!Dart) {
-      throw new Error('tree-sitter-dart not installed. Run: npm install tree-sitter-dart');
+      return FallbackParser.parseFile(filePath);
     }
     return GenericTreeSitterParser.parseFile(filePath, {
       language: 'dart',
@@ -242,7 +265,7 @@ export class LuaParser {
   static parseFile(filePath: string): ParsedFile {
     const Lua = tryImport('tree-sitter-lua');
     if (!Lua) {
-      throw new Error('tree-sitter-lua not installed. Run: npm install tree-sitter-lua');
+      return FallbackParser.parseFile(filePath);
     }
     return GenericTreeSitterParser.parseFile(filePath, {
       language: 'lua',
@@ -262,7 +285,7 @@ export class BashParser {
   static parseFile(filePath: string): ParsedFile {
     const Bash = tryImport('tree-sitter-bash');
     if (!Bash) {
-      throw new Error('tree-sitter-bash not installed. Run: npm install tree-sitter-bash');
+      return FallbackParser.parseFile(filePath);
     }
     return GenericTreeSitterParser.parseFile(filePath, {
       language: 'bash',
@@ -280,7 +303,7 @@ export class SqlParser {
   static parseFile(filePath: string): ParsedFile {
     const Sql = tryImport('tree-sitter-sql');
     if (!Sql) {
-      throw new Error('tree-sitter-sql not installed. Run: npm install tree-sitter-sql');
+      return FallbackParser.parseFile(filePath);
     }
     return GenericTreeSitterParser.parseFile(filePath, {
       language: 'sql',
@@ -301,7 +324,7 @@ export class HclParser {
   static parseFile(filePath: string): ParsedFile {
     const Hcl = tryImport('tree-sitter-hcl');
     if (!Hcl) {
-      throw new Error('tree-sitter-hcl not installed. Run: npm install tree-sitter-hcl');
+      return FallbackParser.parseFile(filePath);
     }
     return GenericTreeSitterParser.parseFile(filePath, {
       language: 'hcl',
@@ -319,7 +342,7 @@ export class DockerfileParser {
   static parseFile(filePath: string): ParsedFile {
     const Dockerfile = tryImport('tree-sitter-dockerfile');
     if (!Dockerfile) {
-      throw new Error('tree-sitter-dockerfile not installed. Run: npm install tree-sitter-dockerfile');
+      return FallbackParser.parseFile(filePath);
     }
     return GenericTreeSitterParser.parseFile(filePath, {
       language: 'dockerfile',
@@ -336,38 +359,13 @@ export class DockerfileParser {
 
 export class CssParser {
   static parseFile(filePath: string): ParsedFile {
-    const Css = tryImport('tree-sitter-css');
-    if (!Css) {
-      throw new Error('tree-sitter-css not installed. Run: npm install tree-sitter-css');
-    }
-    return GenericTreeSitterParser.parseFile(filePath, {
-      language: 'css',
-      treeSitterLanguage: Css,
-      declarationTypes: {
-        rule_set: 'class',
-        keyframes_statement: 'function',
-      },
-      importTypes: ['import_statement'],
-      testFilePattern: /_test\.css$/,
-    });
+    return parseFileOnly(filePath, 'css', false);
   }
 }
 
 export class HtmlParser {
   static parseFile(filePath: string): ParsedFile {
-    const Html = tryImport('tree-sitter-html');
-    if (!Html) {
-      throw new Error('tree-sitter-html not installed. Run: npm install tree-sitter-html');
-    }
-    return GenericTreeSitterParser.parseFile(filePath, {
-      language: 'html',
-      treeSitterLanguage: Html,
-      declarationTypes: {
-        element: 'class',
-      },
-      importTypes: [],
-      testFilePattern: /_test\.html$/,
-    });
+    return parseFileOnly(filePath, 'html', false);
   }
 }
 
@@ -375,7 +373,7 @@ export class VueParser {
   static parseFile(filePath: string): ParsedFile {
     const Vue = tryImport('tree-sitter-vue');
     if (!Vue) {
-      throw new Error('tree-sitter-vue not installed. Run: npm install tree-sitter-vue');
+      return FallbackParser.parseFile(filePath);
     }
     return GenericTreeSitterParser.parseFile(filePath, {
       language: 'vue',
@@ -393,7 +391,7 @@ export class SvelteParser {
   static parseFile(filePath: string): ParsedFile {
     const Svelte = tryImport('tree-sitter-svelte');
     if (!Svelte) {
-      throw new Error('tree-sitter-svelte not installed. Run: npm install tree-sitter-svelte');
+      return FallbackParser.parseFile(filePath);
     }
     return GenericTreeSitterParser.parseFile(filePath, {
       language: 'svelte',
@@ -409,55 +407,18 @@ export class SvelteParser {
 
 export class TomlParser {
   static parseFile(filePath: string): ParsedFile {
-    const Toml = tryImport('tree-sitter-toml');
-    if (!Toml) {
-      throw new Error('tree-sitter-toml not installed. Run: npm install tree-sitter-toml');
-    }
-    return GenericTreeSitterParser.parseFile(filePath, {
-      language: 'toml',
-      treeSitterLanguage: Toml,
-      declarationTypes: {
-        table: 'type',
-        pair: 'variable',
-      },
-      importTypes: [],
-      testFilePattern: /_test\.toml$/,
-    });
+    return parseFileOnly(filePath, 'toml', true);
   }
 }
 
 export class YamlParser {
   static parseFile(filePath: string): ParsedFile {
-    const Yaml = tryImport('tree-sitter-yaml');
-    if (!Yaml) {
-      throw new Error('tree-sitter-yaml not installed. Run: npm install tree-sitter-yaml');
-    }
-    return GenericTreeSitterParser.parseFile(filePath, {
-      language: 'yaml',
-      treeSitterLanguage: Yaml,
-      declarationTypes: {
-        block_mapping_pair: 'type',
-      },
-      importTypes: [],
-      testFilePattern: /_test\.ya?ml$/,
-    });
+    return parseFileOnly(filePath, 'yaml', true);
   }
 }
 
 export class JsonParser {
   static parseFile(filePath: string): ParsedFile {
-    const Json = tryImport('tree-sitter-json');
-    if (!Json) {
-      throw new Error('tree-sitter-json not installed. Run: npm install tree-sitter-json');
-    }
-    return GenericTreeSitterParser.parseFile(filePath, {
-      language: 'json',
-      treeSitterLanguage: Json,
-      declarationTypes: {
-        pair: 'variable',
-      },
-      importTypes: [],
-      testFilePattern: /_test\.json$/,
-    });
+    return parseFileOnly(filePath, 'json', true);
   }
 }

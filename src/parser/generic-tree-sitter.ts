@@ -122,7 +122,11 @@ export class GenericTreeSitterParser {
       });
     }
 
-    const declarationKind = config.declarationTypes[node.type];
+    // Own-property check: grammars have node types like "constructor" (Haskell), which
+    // would otherwise resolve to Object.prototype.constructor.
+    const declarationKind = Object.prototype.hasOwnProperty.call(config.declarationTypes, node.type)
+      ? config.declarationTypes[node.type]
+      : undefined;
     let nextOwner = owner;
     if (declarationKind && (config.shouldIncludeDeclaration?.(node) ?? true)) {
       const name = config.extractName?.(node) || this.extractName(node);

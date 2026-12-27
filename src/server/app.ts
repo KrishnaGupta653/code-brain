@@ -12,7 +12,7 @@ import { QueryEngine } from "../retrieval/query.js";
 import { ExportEngine } from "../retrieval/export.js";
 import { ImpactTracer } from "../retrieval/impact-tracer.js";
 import { PatternQueryEngine } from "../retrieval/pattern-query.js";
-import { InvariantDetector } from "../graph/invariants.js";
+import { InvariantDetector, Violation } from "../graph/invariants.js";
 import { ContextAssembler } from "../retrieval/context-assembler.js";
 import { logger, getDbPath, stableId, normalizeProjectRoot, isSupportedSourceFile } from "../utils/index.js";
 import { SQLiteStorage } from "../storage/index.js";
@@ -267,6 +267,7 @@ function findCycles(
   const cycles: string[][] = [];
   const stack: string[] = [];
   const inStack = new Set<string>();
+  const seen = new Set<string>();
 
   const visit = (nodeId: string, depth: number): void => {
     if (cycles.length >= limit || depth > 12) {
@@ -274,9 +275,12 @@ function findCycles(
     }
 
     if (inStack.has(nodeId)) {
-      const start = stack.indexOf(nodeId);
-      if (start >= 0) {
-        cycles.push([...stack.slice(start), nodeId]);
+      // Skip self-calls (plain recursion) and cycles already found from another node
+      const members = stack.slice(stack.indexOf(nodeId));
+      const key = [...members].sort().join("|");
+      if (members.length > 1 && !seen.has(key)) {
+        seen.add(key);
+        cycles.push([...members, nodeId]);
       }
       return;
     }
@@ -480,12 +484,13 @@ export async function createGraphServer(
 
   const storage = new SQLiteStorage(getDbPath(resolvedProjectRoot));
   
-  // Use lazy loading for large projects (> 5000 nodes)
+  // Use lazy loading for large projects (> 20000 nodes). Lazy loading drops function
+  // nodes, so dead-code, duplicate and health results are only complete without it.
   // This prevents OOM errors and speeds up server startup
   const projectId = storage.getProjectId(resolvedProjectRoot);
   const nodeCountResult = storage['db'].prepare('SELECT COUNT(*) as count FROM nodes WHERE project_id = ?').get(projectId) as { count: number } | undefined;
   const nodeCount = nodeCountResult?.count ?? 0;
-  const useLazyLoading = nodeCount > 5000;
+  const useLazyLoading = nodeCount > 20000;
   
   let graph: ReturnType<typeof storage.loadGraph>;
   if (useLazyLoading) {
@@ -544,6 +549,26 @@ export async function createGraphServer(
   }
 
   logger.success("Graph loaded for visualization");
+
+  const toUiNode = (node: GraphNode) => {
+    const incomingCount = graph.getIncomingEdges(node.id).length;
+    const outgoingCount = graph.getOutgoingEdges(node.id).length;
+    return {
+      id: node.id,
+      name: node.name,
+      type: node.type,
+      fullName: node.fullName,
+      summary: node.summary || "unknown",
+      file: node.location?.file || "unknown",
+      metadata: node.metadata || {},
+      location: node.location ? stripSourceText(node.location) : undefined,
+      vscodeUri: toVsCodeUri(node.location),
+      rank: rankingByNode.get(node.id),
+      degree: incomingCount + outgoingCount,
+      incomingCount,
+      outgoingCount,
+    };
+  };
 
   // Add namespace expansion endpoint for lazy loading
   app.get('/api/expand/namespace', (req, res) => {
@@ -710,24 +735,14 @@ export async function createGraphServer(
 
     // Level 1: File-level nodes only (no methods/functions)
     if (level === 1) {
+      // Order by type so the cap never drops real files in favour of externals, and
+      // leave out placeholders for calls that could not be resolved.
+      const typeOrder = ['project', 'file', 'class', 'module'];
       const fileNodes = graph.getNodes()
-        .filter(node => ['project', 'file', 'module', 'class'].includes(node.type))
+        .filter(node => typeOrder.includes(node.type) && !node.fullName?.startsWith('unresolved:'))
+        .sort((a, b) => typeOrder.indexOf(a.type) - typeOrder.indexOf(b.type))
         .slice(0, 500)
-        .map(node => ({
-          id: node.id,
-          name: node.name,
-          type: node.type,
-          fullName: node.fullName,
-          summary: node.summary || "unknown",
-          file: node.location?.file || "unknown",
-          metadata: node.metadata || {},
-          location: node.location ? stripSourceText(node.location) : undefined,
-          vscodeUri: toVsCodeUri(node.location),
-          rank: rankingByNode.get(node.id),
-          degree: graph.getIncomingEdges(node.id).length + graph.getOutgoingEdges(node.id).length,
-          incomingCount: graph.getIncomingEdges(node.id).length,
-          outgoingCount: graph.getOutgoingEdges(node.id).length,
-        }));
+        .map(toUiNode);
 
       const nodeIds = new Set(fileNodes.map(n => n.id));
       const edges = graph.getEdges()
@@ -1321,8 +1336,9 @@ export async function createGraphServer(
       return;
     }
 
-    const results = queryEngine.findByName(pattern, 50);
-    res.json(results);
+    const results = queryEngine.findByName(pattern, 50)
+      .filter((node) => !node.fullName?.startsWith("unresolved:"));
+    res.json(results.map(toUiNode));
   });
 
   app.get("/api/related/:id", (req, res) => {
@@ -1578,12 +1594,23 @@ export async function createGraphServer(
     try {
       const detector = new InvariantDetector(graph);
       const report = detector.checkInvariants();
+      const summarize = (violations: Violation[]) => violations.slice(0, 50).map((v) => ({
+        ruleId: v.ruleId,
+        nodeId: v.node.id,
+        nodeName: v.node.name,
+        message: v.message,
+      }));
       res.json({
         totalViolations: report.totalViolations,
+        counts: {
+          errors: report.errors.length,
+          warnings: report.warnings.length,
+          info: report.info.length,
+        },
         healthScore: report.healthScore,
-        errors: report.errors,
-        warnings: report.warnings,
-        info: report.info,
+        errors: summarize(report.errors),
+        warnings: summarize(report.warnings),
+        info: summarize(report.info),
       });
     } catch (err) {
       res.status(500).json({ error: String(err) });
@@ -1641,11 +1668,12 @@ export async function createGraphServer(
       const maxDepth = Math.min(10, Number(req.query.depth || 5));
       if (!target) { res.status(400).json({ error: 'target is required' }); return; }
 
-      const nodes = queryEngine.findByName(target);
-      if (nodes.length === 0) { res.status(404).json({ error: `Symbol not found: ${target}` }); return; }
+      // Accept a node ID (exact) or a symbol name (best match)
+      const targetNode = graph.getNode(target) ?? queryEngine.findByName(target)[0];
+      if (!targetNode) { res.status(404).json({ error: `Symbol not found: ${target}` }); return; }
 
       const tracer = new ImpactTracer(graph);
-      const analysis = tracer.analyzeImpact(nodes[0].id, { maxDepth });
+      const analysis = tracer.analyzeImpact(targetNode.id, { maxDepth });
       if (!analysis) { res.status(500).json({ error: 'Failed to analyze impact' }); return; }
 
       res.json({
@@ -1666,7 +1694,7 @@ export async function createGraphServer(
   // ── Cyclomatic complexity per file ─────────────────────────────────────────
   app.get('/api/analyze/complexity', (_req, res) => {
     try {
-      const fileNodes = graph.getNodes().filter(n => n.type === 'file' || n.type === 'module');
+      const fileNodes = graph.getNodes().filter(n => n.type === 'file');
       const results = fileNodes.map(node => {
         const filePath = node.location?.file || '';
         let score = 1;
@@ -1903,8 +1931,13 @@ export async function createGraphServer(
     res.sendFile(path.join(staticDir, "index.html"));
   });
 
+  // The API serves source code, so only listen beyond this machine when deployed
+  // behind a proxy/container (same signals as trust proxy above) or asked to via HOST.
+  const deployed = Boolean(process.env.RENDER) || process.env.TRUST_PROXY === "true" || process.env.NODE_ENV === "production";
+  const host = process.env.HOST || (deployed ? "0.0.0.0" : "127.0.0.1");
+
   return new Promise((resolve, reject) => {
-    const server = app.listen(port, () => {
+    const server = app.listen(port, host, () => {
       // Get the actual port (useful when port 0 is used for auto-assignment)
       const address = server.address();
       const actualPort = typeof address === 'object' && address !== null ? address.port : port;

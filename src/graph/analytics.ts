@@ -13,6 +13,9 @@
 import { GraphModel } from './model.js';
 import { GraphNode } from '../types/models.js';
 
+// Whole path segments or suffixes only, so "latest/" or "inspector.ts" don't count as tests.
+const TEST_PATH = /(^|[\\/])(tests?|__tests__|specs?)[\\/]|[._-](test|spec)\.[^.\\/]+$|(^|[\\/])(test|spec)[._-][^\\/]*$/i;
+
 export class GraphAnalytics {
   constructor(private graph: GraphModel) {}
 
@@ -71,25 +74,22 @@ export class GraphAnalytics {
 
     // Group nodes by file
     const nodesByFile = new Map<string, GraphNode[]>();
+    const lastCommitByFile = new Map<string, number>();
     for (const node of this.graph.getNodes()) {
       if (!node.location?.file) continue;
       const file = node.location.file;
+      if (node.type === 'file' && node.metadata?.lastCommitAt) {
+        lastCommitByFile.set(file, node.metadata.lastCommitAt as number);
+      }
       if (!nodesByFile.has(file)) nodesByFile.set(file, []);
       nodesByFile.get(file)!.push(node);
     }
 
     // Calculate recency weight for each file based on last modification
     const fileWeights = new Map<string, number>();
-    for (const [file, nodes] of nodesByFile) {
+    for (const file of nodesByFile.keys()) {
       // Try to get last modification time from node metadata
-      let lastModified: number | undefined;
-      for (const node of nodes) {
-        const fileNode = this.graph.getNodes().find(n => n.type === 'file' && n.location?.file === file);
-        if (fileNode?.metadata?.lastCommitAt) {
-          lastModified = fileNode.metadata.lastCommitAt as number;
-          break;
-        }
-      }
+      const lastModified = lastCommitByFile.get(file);
 
       if (!lastModified) {
         // Default weight for files without git metadata
@@ -221,22 +221,32 @@ export class GraphAnalytics {
   }
 
   /**
-   * Detect dead code: symbols with no incoming edges and not exported/entry points.
+   * Detect dead code: functions, methods and classes with no callers that are not
+   * exported/entry points. Other node types have no usage edges to judge them by.
    */
   detectDeadCode(): Set<string> {
+    // Calls like `this.store.save()` often can't be tied to one definition. Treat any
+    // symbol sharing the called name as possibly used rather than report it as dead.
+    const unresolvedCallNames = new Set(
+      this.graph.getEdges()
+        .filter(e => e.type === 'CALLS_UNRESOLVED')
+        .map(e => (this.graph.getNode(e.to)?.name ?? '').split(/[.:]/).pop()),
+    );
+
     const dead = new Set<string>();
     for (const node of this.graph.getNodes()) {
-      if (['project', 'file', 'config', 'doc'].includes(node.type)) continue;
+      if (!['function', 'method', 'class'].includes(node.type)) continue;
+      if (node.name === 'constructor' || unresolvedCallNames.has(node.name)) continue;
 
       const isExported = node.metadata?.isExported === true;
       const isEntry = node.metadata?.isEntryPoint === true;
-      const isTest = node.type === 'test' || node.location?.file?.includes('test') || node.location?.file?.includes('spec');
+      const isTest = node.type === 'test' || TEST_PATH.test(node.location?.file ?? '');
 
       if (isExported || isEntry || isTest) continue;
 
-      const callers = this.graph.getIncomingEdges(node.id)
-        .filter(e => e.type === 'CALLS' || e.type === 'USES' || e.type === 'REFERENCES');
-      if (callers.length === 0) dead.add(node.id);
+      const usages = this.graph.getIncomingEdges(node.id)
+        .filter(e => ['CALLS', 'USES', 'REFERENCES', 'ENTRY_POINT', 'EXTENDS', 'IMPLEMENTS'].includes(e.type));
+      if (usages.length === 0) dead.add(node.id);
     }
     return dead;
   }
@@ -250,6 +260,9 @@ export class GraphAnalytics {
     if (nodes.length === 0) return new Set();
 
     const betweenness = new Map<string, number>(nodes.map(n => [n.id, 0]));
+    const successors = new Map<string, string[]>(
+      nodes.map(n => [n.id, this.graph.getOutgoingEdges(n.id).map(e => e.to)]),
+    );
 
     // Use all nodes as sources for graphs < 5000 nodes
     // For larger graphs, sample top-30% by PageRank as sources
@@ -271,8 +284,7 @@ export class GraphAnalytics {
       while (head < queue.length) {
         const v = queue[head++];
         stack.push(v);
-        for (const edge of this.graph.getOutgoingEdges(v)) {
-          const w = edge.to;
+        for (const w of successors.get(v)!) {
           if (dist.get(w) === -1) {
             queue.push(w);
             dist.set(w, dist.get(v)! + 1);

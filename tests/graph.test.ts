@@ -4,18 +4,6 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
-// Mock ora to prevent dynamic import issues during test teardown
-jest.mock('ora', () => ({
-  default: jest.fn(() => ({
-    start: jest.fn().mockReturnThis(),
-    succeed: jest.fn().mockReturnThis(),
-    fail: jest.fn().mockReturnThis(),
-    warn: jest.fn().mockReturnThis(),
-    stop: jest.fn().mockReturnThis(),
-    text: '',
-  }))
-}));
-
 describe('GraphModel', () => {
   let graph: GraphModel;
 
@@ -135,7 +123,7 @@ describe('GraphModel', () => {
     expect(stats.edgesByType['OWNS']).toBe(1);
   });
 
-  it('should resolve runtime .js specifiers to TypeScript files', () => {
+  it('should resolve runtime .js specifiers to TypeScript files', async () => {
     const testDir = fs.mkdtempSync(path.join(os.tmpdir(), 'code-brain-js-specifier-'));
     try {
       const srcDir = path.join(testDir, 'src');
@@ -146,7 +134,7 @@ describe('GraphModel', () => {
         "import { funcA } from './a.js'; export function funcB() { funcA(); }"
       );
 
-      const built = new GraphBuilder().buildFromRepository(testDir);
+      const built = await new GraphBuilder().buildFromRepository(testDir);
       const funcA = built.getNodes().find(node => node.name === 'funcA');
       const funcB = built.getNodes().find(node => node.name === 'funcB');
 
@@ -160,7 +148,7 @@ describe('GraphModel', () => {
     }
   });
 
-  it('should resolve tsconfig path aliases', () => {
+  it('should resolve tsconfig path aliases', async () => {
     const testDir = fs.mkdtempSync(path.join(os.tmpdir(), 'code-brain-alias-'));
     try {
       const srcDir = path.join(testDir, 'src');
@@ -175,7 +163,7 @@ describe('GraphModel', () => {
         "import { target } from '@lib/target'; export function consumer() { target(); }"
       );
 
-      const built = new GraphBuilder().buildFromRepository(testDir);
+      const built = await new GraphBuilder().buildFromRepository(testDir);
       const target = built.getNodes().find(node => node.name === 'target');
       const consumer = built.getNodes().find(node => node.name === 'consumer');
 
