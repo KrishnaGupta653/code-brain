@@ -4,7 +4,6 @@
   "description": "Codebase intelligence: importance scores, impact analysis, dead code detection, and architecture invariants",
   "version": "1.0.0",
   "publisher": "code-brain",
-  "icon": "icon.png",
   "engines": {
     "vscode": "^1.85.0"
   },
