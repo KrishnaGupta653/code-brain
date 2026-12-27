@@ -152,25 +152,8 @@ The answers are about as short as search results, but name the calling function 
 
 [docs/BENCHMARKS.md](docs/BENCHMARKS.md) has the full results, the method, its limits and how to run it on your own code.
 
-## Comparison with Alternatives
+## Highlights
 
-| Feature | code-brain | Graphify | Sourcegraph | GitHub Copilot |
-|---------|-----------|----------|-------------|----------------|
-| **PageRank Importance** | ✅ | ❌ | ❌ | ❌ |
-| **Dead Code Detection** | ✅ | ❌ | ❌ | ❌ |
-| **Cycle Detection** | ✅ | ❌ | ✅ | ❌ |
-| **Impact Analysis** | ✅ | ❌ | ❌ | ❌ |
-| **Pattern Queries** | ✅ | ❌ | ❌ | ❌ |
-| **Real-Time Updates** | ✅ | ❌ | ✅ | ❌ |
-| **Chat Interface** | ✅ | ❌ | ❌ | ✅ |
-| **Languages** | 15 | 11 | 40+ | All |
-| **Git Integration** | ✅ | ❌ | ✅ | ✅ |
-| **Local/Offline** | ✅ | ✅ | ❌ | ❌ |
-| **Multi-Modal** | PDF (Phase 1) | PDF+Images+Video | ❌ | ❌ |
-| **Query System** | 8 types | BFS subgraph | Advanced | N/A |
-| **Open Source** | ✅ MIT | ✅ MIT | ❌ | ❌ |
-
-**Unique Strengths:**
 - ✅ **PageRank importance** - Graph-based scoring
 - ✅ **Dead code detection** - Find unreachable symbols
 - ✅ **Cycle detection** - Identify circular dependencies
