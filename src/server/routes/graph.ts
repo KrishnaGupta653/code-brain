@@ -43,7 +43,7 @@ export function registerGraphRoutes(app: Express, ctx: ServerContext): void {
     const focusNodeId = String(req.query.focus || "");
 
     // Level 0: Cluster view (30-100 nodes representing communities)
-    if (level === 0 && !communityId) {
+    if (level === 0 && communityId === undefined) {
       const communities = ctx.analytics.communities || [];
       const clusterNodes = communities.slice(0, 30).map((community, index) => {
         const memberNodes = community.nodeIds
