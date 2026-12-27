@@ -33,6 +33,7 @@
 - `index` crashed when `networkx` or Python was missing, and on Haskell data types
 - Parallel parsing started one worker per file and was slower than parsing sequentially
 - Dead-code results listed unresolved calls and exported functions
+- `assemble_context` returned mostly unrelated code. It now ranks symbols by the words they share with the task, including the comment above them, and puts tests last. In 30 questions about unfamiliar projects it found the right code in the first 10 results 23 times, up from 6
 - Template tags, `super()`, functions in TypeScript namespaces and calls through `self.field` were missed or misplaced
 - `this.method()`, `Class.method()`, constructor calls, JSX usage and lazy `import()` now resolve correctly
 - CSS, HTML, JSON, YAML, TOML, Bash, Swift, Dart, Lua and similar files were dropped from the graph

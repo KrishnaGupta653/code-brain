@@ -1,484 +1,226 @@
 /**
- * Smart Context Assembler — Intelligently selects the most relevant code for a task.
- * 
- * This is the "killer feature" that makes code-brain superior to competitors.
- * Instead of dumping the entire codebase or using naive keyword search,
- * it uses graph structure + importance + task analysis to build optimal context.
- * 
- * Key innovations:
- * 1. Task-aware selection (different strategies for "fix bug" vs "add feature")
- * 2. Dependency-aware expansion (includes necessary imports/callers)
- * 3. Token-budget optimization (maximizes relevance within budget)
- * 4. Importance-weighted ranking (PageRank + betweenness centrality)
+ * Picks the code that matters for a task described in plain words.
+ *
+ * Every symbol is scored by the words it shares with the task: in its own name, its class,
+ * its file and the comment that describes it. Rare words count for more than common ones. The best
+ * matches then pull in the code they call and are called by.
  */
 
+import fs from 'fs';
 import { GraphModel } from '../graph/index.js';
-import { GraphNode, GraphEdge, QueryResult } from '../types/models.js';
-import { logger } from '../utils/index.js';
+import { GraphNode, GraphEdge } from '../types/models.js';
 
 export interface ContextRequest {
   /** Natural language task description */
   task: string;
-  
+
   /** Optional focus symbols/files (e.g., ["src/api/handler.ts", "UserService"]) */
   focus?: string[];
-  
+
   /** Maximum tokens for assembled context */
   maxTokens: number;
-  
+
   /** Task type hint (auto-detected if not provided) */
-  taskType?: 'bug_fix' | 'feature_add' | 'refactor' | 'understand' | 'test';
+  taskType?: TaskType;
 }
 
 export interface AssembledContext {
-  /** Selected nodes in priority order */
+  /** Selected nodes, most relevant first */
   nodes: GraphNode[];
-  
+
   /** Edges connecting selected nodes */
   edges: GraphEdge[];
-  
-  /** Explanation of selection strategy */
-  strategy: string;
-  
-  /** Token count estimate */
-  estimatedTokens: number;
-  
-  /** Relevance scores for each node */
+
+  /** Relevance scores for each selected node */
   scores: Map<string, number>;
 }
 
-interface TaskAnalysis {
-  type: 'bug_fix' | 'feature_add' | 'refactor' | 'understand' | 'test';
-  keywords: string[];
-  requiresCallers: boolean;
-  requiresCallees: boolean;
-  requiresTests: boolean;
-  expansionDepth: number;
-}
+type TaskType = 'bug_fix' | 'feature_add' | 'refactor' | 'understand' | 'test';
+
+const SYMBOL_TYPES = new Set(['function', 'method', 'class', 'interface', 'type', 'enum', 'variable', 'constant', 'route', 'test']);
+
+const STOP_WORDS = new Set((
+  'the a an and or but if in on at to for of with by from as is was are were be been being have has had do does did done will would should ' +
+  'could may might must can this that these those i you he she it we they its their our my your not no so than then there here into out ' +
+  'how what where when why which who whether work works working use used uses using code function method bug fix issue implement feature ' +
+  'make makes need needs want please refactor improve understand explain show about after before all any some each'
+).split(' '));
+
+/** How much a match says, by where it is found */
+const NAME = 1, OWNER = 0.6, DESCRIPTION = 0.6, FILE = 0.5, FOLDER = 0.25;
+const MIN_RESULTS = 10, MAX_RESULTS = 30;
 
 export class ContextAssembler {
-  constructor(private graph: GraphModel) {}
+  private symbols: GraphNode[];
+  private root: string;
 
-  /**
-   * Assemble optimal context for a task.
-   */
+  constructor(private graph: GraphModel) {
+    this.symbols = graph.getNodes().filter((node) => SYMBOL_TYPES.has(node.type) && node.location?.file);
+    this.root = commonFolder(this.symbols);
+  }
+
   async assemble(request: ContextRequest): Promise<AssembledContext> {
-    logger.info(`Assembling context for task: ${request.task.slice(0, 60)}...`);
+    const taskType = request.taskType ?? detectTaskType(request.task.toLowerCase());
+    const scores = this.scoreByWords(request, taskType === 'test');
+    this.addConnected(scores, taskType);
 
-    // Step 1: Analyze task to determine strategy
-    const analysis = this.analyzeTask(request);
-    logger.debug(`Task type: ${analysis.type}, expansion depth: ${analysis.expansionDepth}`);
-
-    // Step 2: Find seed nodes (focus + keyword matches)
-    const seeds = this.findSeedNodes(request, analysis);
-    logger.debug(`Found ${seeds.length} seed nodes`);
-
-    if (seeds.length === 0) {
-      return {
-        nodes: [],
-        edges: [],
-        strategy: 'No matching nodes found',
-        estimatedTokens: 0,
-        scores: new Map(),
-      };
+    const ranked = [...scores].sort((a, b) => b[1] - a[1]);
+    const cutoff = (ranked[0]?.[1] ?? 0) * 0.25;
+    const nodes: GraphNode[] = [];
+    let tokens = 0;
+    for (const [id, score] of ranked) {
+      const node = this.graph.getNode(id)!;
+      tokens += Math.ceil(((node.fullName ?? node.name).length + 10) / 4);
+      if (nodes.length === MAX_RESULTS || (score < cutoff && nodes.length >= MIN_RESULTS) || tokens > request.maxTokens) break;
+      nodes.push(node);
     }
 
-    // Step 3: Expand from seeds based on task type
-    const expanded = this.expandFromSeeds(seeds, analysis);
-    logger.debug(`Expanded to ${expanded.nodes.length} nodes`);
-
-    // Step 4: Score nodes by relevance
-    const scores = this.scoreNodes(expanded.nodes, seeds, analysis);
-
-    // Step 5: Select top nodes within token budget
-    const selected = this.selectWithinBudget(
-      expanded.nodes,
-      expanded.edges,
-      scores,
-      request.maxTokens
-    );
-
+    const selected = new Set(nodes.map((node) => node.id));
     return {
-      ...selected,
-      strategy: this.explainStrategy(analysis, seeds.length, selected.nodes.length),
-      scores,
+      nodes,
+      edges: nodes.flatMap((node) => this.graph.getOutgoingEdges(node.id).filter((edge) => selected.has(edge.to))),
+      scores: new Map(nodes.map((node) => [node.id, scores.get(node.id)!])),
     };
   }
 
-  /**
-   * Analyze task description to determine optimal strategy.
-   */
-  private analyzeTask(request: ContextRequest): TaskAnalysis {
-    const task = request.task.toLowerCase();
-    const taskType = request.taskType || this.detectTaskType(task);
+  private scoreByWords(request: ContextRequest, wantsTests: boolean): Map<string, number> {
+    const files = new Map<string, string[]>();
+    const described = this.symbols.map((node) => ({ node, words: symbolWords(node, this.root, description(node, files)) }));
 
-    const keywords = this.extractKeywords(task);
+    const frequency = new Map<string, number>();
+    for (const { words } of described) for (const word of words.keys()) frequency.set(word, (frequency.get(word) ?? 0) + 1);
 
-    // Task-specific strategies
-    switch (taskType) {
-      case 'bug_fix':
-        return {
-          type: 'bug_fix',
-          keywords,
-          requiresCallers: true,   // Need to see who calls the buggy code
-          requiresCallees: true,   // Need to see what the buggy code calls
-          requiresTests: true,     // Need to see existing tests
-          expansionDepth: 2,       // Moderate expansion
-        };
-
-      case 'feature_add':
-        return {
-          type: 'feature_add',
-          keywords,
-          requiresCallers: false,  // New feature, no existing callers
-          requiresCallees: true,   // Need to see what we can reuse
-          requiresTests: false,    // Will write new tests
-          expansionDepth: 3,       // Broader expansion to find patterns
-        };
-
-      case 'refactor':
-        return {
-          type: 'refactor',
-          keywords,
-          requiresCallers: true,   // Need to see all usage sites
-          requiresCallees: true,   // Need to see implementation
-          requiresTests: true,     // Need to preserve test coverage
-          expansionDepth: 1,       // Narrow expansion (focus on direct deps)
-        };
-
-      case 'understand':
-        return {
-          type: 'understand',
-          keywords,
-          requiresCallers: true,   // See how it's used
-          requiresCallees: true,   // See what it does
-          requiresTests: true,     // Tests are documentation
-          expansionDepth: 2,       // Moderate expansion
-        };
-
-      case 'test':
-        return {
-          type: 'test',
-          keywords,
-          requiresCallers: false,  // Tests don't have callers
-          requiresCallees: true,   // Need to see what to test
-          requiresTests: true,     // Need to see existing test patterns
-          expansionDepth: 1,       // Narrow expansion
-        };
-    }
-  }
-
-  /**
-   * Detect task type from natural language description.
-   */
-  private detectTaskType(task: string): TaskAnalysis['type'] {
-    // Bug fix indicators
-    if (/\b(fix|bug|error|crash|fail|broken|issue)\b/.test(task)) {
-      return 'bug_fix';
-    }
-
-    // Feature add indicators
-    if (/\b(add|create|implement|new|feature|support)\b/.test(task)) {
-      return 'feature_add';
-    }
-
-    // Refactor indicators
-    if (/\b(refactor|clean|improve|optimize|simplify|reorganize)\b/.test(task)) {
-      return 'refactor';
-    }
-
-    // Test indicators
-    if (/\b(test|spec|coverage|unit|integration)\b/.test(task)) {
-      return 'test';
-    }
-
-    // Default to understand
-    return 'understand';
-  }
-
-  /**
-   * Extract keywords from task description.
-   */
-  private extractKeywords(task: string): string[] {
-    // Remove common words
-    const stopWords = new Set([
-      'the', 'a', 'an', 'and', 'or', 'but', 'in', 'on', 'at', 'to', 'for',
-      'of', 'with', 'by', 'from', 'as', 'is', 'was', 'are', 'were', 'be',
-      'been', 'being', 'have', 'has', 'had', 'do', 'does', 'did', 'will',
-      'would', 'should', 'could', 'may', 'might', 'must', 'can', 'this',
-      'that', 'these', 'those', 'i', 'you', 'he', 'she', 'it', 'we', 'they',
-    ]);
-
-    return task
-      .toLowerCase()
-      .split(/\W+/)
-      .filter(word => word.length > 2 && !stopWords.has(word))
-      .slice(0, 10); // Top 10 keywords
-  }
-
-  /**
-   * Find seed nodes from focus + keyword matches.
-   */
-  private findSeedNodes(request: ContextRequest, analysis: TaskAnalysis): GraphNode[] {
-    const seeds = new Set<GraphNode>();
-
-    // Add focus nodes
-    if (request.focus && request.focus.length > 0) {
-      for (const focus of request.focus) {
-        const nodes = this.graph.getNodes().filter(node => {
-          const name = node.name.toLowerCase();
-          const fullName = (node.fullName || '').toLowerCase();
-          const file = (node.location?.file || '').toLowerCase();
-          const focusLower = focus.toLowerCase();
-
-          return name.includes(focusLower) ||
-                 fullName.includes(focusLower) ||
-                 file.includes(focusLower);
-        });
-        nodes.forEach(n => seeds.add(n));
-      }
-    }
-
-    // Add keyword matches
-    for (const keyword of analysis.keywords) {
-      const nodes = this.graph.getNodes().filter(node => {
-        const name = node.name.toLowerCase();
-        const fullName = (node.fullName || '').toLowerCase();
-        const summary = (node.summary || '').toLowerCase();
-
-        return name.includes(keyword) ||
-               fullName.includes(keyword) ||
-               summary.includes(keyword);
-      });
-      nodes.slice(0, 5).forEach(n => seeds.add(n)); // Top 5 per keyword
-    }
-
-    return Array.from(seeds);
-  }
-
-  /**
-   * Expand from seed nodes based on task analysis.
-   */
-  private expandFromSeeds(
-    seeds: GraphNode[],
-    analysis: TaskAnalysis
-  ): { nodes: GraphNode[]; edges: GraphEdge[] } {
-    const selectedNodes = new Set<GraphNode>(seeds);
-    const selectedEdges = new Set<GraphEdge>();
-    const nodeIds = new Set(seeds.map(n => n.id));
-
-    // BFS expansion
-    const queue: Array<{ node: GraphNode; depth: number }> = seeds.map(n => ({ node: n, depth: 0 }));
-    const visited = new Set<string>(seeds.map(n => n.id));
-
-    let _head = 0;
-    while (_head < queue.length) {
-      const { node, depth } = queue[_head++];
-
-      if (depth >= analysis.expansionDepth) continue;
-
-      // Expand to callers (incoming CALLS edges)
-      if (analysis.requiresCallers) {
-        const callers = this.graph.getIncomingEdges(node.id)
-          .filter(e => e.type === 'CALLS' && e.resolved);
-
-        for (const edge of callers) {
-          const caller = this.graph.getNode(edge.from);
-          if (caller && !visited.has(caller.id)) {
-            visited.add(caller.id);
-            selectedNodes.add(caller);
-            nodeIds.add(caller.id);
-            selectedEdges.add(edge);
-            queue.push({ node: caller, depth: depth + 1 });
-          }
+    // Each task word also stands for longer and shorter forms: `auth` for `authorization`.
+    const taskWords = [...new Set(wordsIn(request.task.replace(/[^\w$]+/g, ' '), true))];
+    const terms = taskWords.map((word) => {
+      const forms = new Map<string, number>(frequency.has(word) ? [[word, 1]] : []);
+      if (word.length >= 4) {
+        for (const other of frequency.keys()) {
+          if (other !== word && other.length >= 4 && (other.startsWith(word) || word.startsWith(other))) forms.set(other, 0.6);
         }
       }
+      const seen = Math.max(1, frequency.get(word) ?? Math.max(0, ...[...forms.keys()].map((form) => frequency.get(form)!)));
+      return { forms, weight: Math.log(1 + this.symbols.length / seen) };
+    }).filter((term) => term.forms.size > 0);
+    const total = terms.reduce((sum, term) => sum + term.weight, 0);
 
-      // Expand to callees (outgoing CALLS edges)
-      if (analysis.requiresCallees) {
-        const callees = this.graph.getOutgoingEdges(node.id)
-          .filter(e => e.type === 'CALLS' && e.resolved);
+    const written = new Set(request.task.match(/[A-Za-z_$][\w$]*/g)?.filter((word) => /[a-z][A-Z]|_|^[A-Z][a-z]+[A-Z]/.test(word)));
+    const focus = (request.focus ?? []).map((item) => item.toLowerCase());
 
-        for (const edge of callees) {
-          const callee = this.graph.getNode(edge.to);
-          if (callee && !visited.has(callee.id)) {
-            visited.add(callee.id);
-            selectedNodes.add(callee);
-            nodeIds.add(callee.id);
-            selectedEdges.add(edge);
-            queue.push({ node: callee, depth: depth + 1 });
-          }
-        }
-      }
-
-      // Expand to tests (TESTS edges)
-      if (analysis.requiresTests) {
-        const tests = this.graph.getIncomingEdges(node.id)
-          .filter(e => e.type === 'TESTS');
-
-        for (const edge of tests) {
-          const test = this.graph.getNode(edge.from);
-          if (test && !visited.has(test.id)) {
-            visited.add(test.id);
-            selectedNodes.add(test);
-            nodeIds.add(test.id);
-            selectedEdges.add(edge);
-          }
-        }
-      }
-
-      // Always include file node (for context)
-      if (node.location?.file) {
-        const fileNodes = this.graph.getNodes().filter(n =>
-          n.type === 'file' && n.location?.file === node.location?.file
-        );
-        for (const fileNode of fileNodes) {
-          if (!visited.has(fileNode.id)) {
-            visited.add(fileNode.id);
-            selectedNodes.add(fileNode);
-            nodeIds.add(fileNode.id);
-          }
-        }
-      }
-    }
-
-    // Add edges between selected nodes
-    for (const node of selectedNodes) {
-      const outgoing = this.graph.getOutgoingEdges(node.id);
-      for (const edge of outgoing) {
-        if (nodeIds.has(edge.to)) {
-          selectedEdges.add(edge);
-        }
-      }
-    }
-
-    return {
-      nodes: Array.from(selectedNodes),
-      edges: Array.from(selectedEdges),
-    };
-  }
-
-  /**
-   * Score nodes by relevance to task.
-   */
-  private scoreNodes(
-    nodes: GraphNode[],
-    seeds: GraphNode[],
-    analysis: TaskAnalysis
-  ): Map<string, number> {
     const scores = new Map<string, number>();
-    const seedIds = new Set(seeds.map(n => n.id));
-
-    for (const node of nodes) {
+    for (const { node, words } of described) {
       let score = 0;
-
-      // Seed nodes get highest score
-      if (seedIds.has(node.id)) {
-        score += 1.0;
+      let matched = 0;
+      let inName = 0;
+      for (const { forms, weight } of terms) {
+        let best = 0;
+        for (const [form, closeness] of forms) best = Math.max(best, (words.get(form) ?? 0) * closeness);
+        if (best === 0) continue;
+        score += weight * best;
+        matched += weight;
+        if (best >= NAME * 0.6 && [...forms.keys()].some((form) => words.get(form) === NAME)) inName++;
       }
-
-      // Importance score (from PageRank)
-      score += (node.importance || 0) * 0.5;
-
-      // Type-based scoring
-      const typeScores: Record<string, number> = {
-        function: 0.8,
-        method: 0.8,
-        class: 0.7,
-        interface: 0.6,
-        type: 0.5,
-        route: 0.9,
-        test: analysis.requiresTests ? 0.7 : 0.3,
-        file: 0.4,
-      };
-      score += (typeScores[node.type] || 0.3) * 0.3;
-
-      // Metadata-based scoring
-      if (node.metadata?.isEntryPoint) score += 0.2;
-      if (node.metadata?.isBridge) score += 0.15;
-      if (node.metadata?.isDead) score -= 0.3; // Penalize dead code
-
-      scores.set(node.id, Math.max(0, score));
+      // Matching more of the task, and more of the name, is worth more than one strong word.
+      if (score > 0) score *= Math.sqrt(matched / total) * (0.6 + 0.4 * inName / wordsIn(node.name).length);
+      if (written.has(node.name)) score += total + 1;
+      if (focus.some((item) => node.name.toLowerCase() === item || node.fullName?.toLowerCase().includes(item))) score += total + 1;
+      if (score === 0) continue;
+      if (!wantsTests && isTest(node, this.root)) score *= 0.3;
+      if (node.type === 'variable' || node.type === 'constant') score *= 0.7;
+      scores.set(node.id, score);
     }
-
     return scores;
   }
 
-  /**
-   * Select nodes within token budget, prioritizing by score.
-   */
-  private selectWithinBudget(
-    nodes: GraphNode[],
-    edges: GraphEdge[],
-    scores: Map<string, number>,
-    maxTokens: number
-  ): { nodes: GraphNode[]; edges: GraphEdge[]; estimatedTokens: number } {
-    // Sort nodes by score (descending)
-    const sorted = [...nodes].sort((a, b) => {
-      const scoreA = scores.get(a.id) || 0;
-      const scoreB = scores.get(b.id) || 0;
-      return scoreB - scoreA;
-    });
-
-    // Greedy selection within budget
-    const selected: GraphNode[] = [];
-    const selectedIds = new Set<string>();
-    let totalTokens = 0;
-
-    for (const node of sorted) {
-      const nodeTokens = this.estimateNodeTokens(node);
-      if (totalTokens + nodeTokens <= maxTokens * 0.8) { // Reserve 20% for edges/metadata
-        selected.push(node);
-        selectedIds.add(node.id);
-        totalTokens += nodeTokens;
-      }
-    }
-
-    // Filter edges to only selected nodes
-    const selectedEdges = edges.filter(e =>
-      selectedIds.has(e.from) && selectedIds.has(e.to)
-    );
-
-    const edgeTokens = selectedEdges.length * 50; // Rough estimate
-    totalTokens += edgeTokens;
-
-    return {
-      nodes: selected,
-      edges: selectedEdges,
-      estimatedTokens: totalTokens,
+  /** Code next to a good match is relevant too, less so when it is next to everything. */
+  private addConnected(scores: Map<string, number>, taskType: TaskType): void {
+    const best = [...scores].sort((a, b) => b[1] - a[1]).slice(0, 20);
+    const callers = taskType !== 'feature_add' && taskType !== 'test';
+    const gained = new Map<string, number>();
+    const visit = (id: string, edges: GraphEdge[], score: number) => {
+      const node = this.graph.getNode(id);
+      if (!node || !SYMBOL_TYPES.has(node.type) || !node.location?.file) return;
+      const share = score * 0.3 / Math.log2(1 + edges.length) * (taskType !== 'test' && isTest(node, this.root) ? 0.3 : 1);
+      gained.set(id, Math.max(gained.get(id) ?? 0, share));
     };
+    for (const [id, score] of best) {
+      const outgoing = this.graph.getOutgoingEdges(id).filter((edge) => edge.type === 'CALLS' && edge.resolved);
+      const incoming = this.graph.getIncomingEdges(id).filter((edge) => edge.resolved && (edge.type === 'TESTS' || (callers && edge.type === 'CALLS')));
+      for (const edge of outgoing) visit(edge.to, outgoing, score);
+      for (const edge of incoming) visit(edge.from, incoming, score);
+    }
+    for (const [id, share] of gained) scores.set(id, (scores.get(id) ?? 0) + share);
   }
+}
 
-  /**
-   * Estimate tokens for a node.
-   */
-  private estimateNodeTokens(node: GraphNode): number {
-    let tokens = 0;
-    tokens += Math.ceil(node.name.length / 3);
-    tokens += Math.ceil((node.fullName || '').length / 3);
-    tokens += Math.ceil((node.summary || '').length / 4);
-    tokens += Math.ceil(JSON.stringify(node.metadata || {}).length / 2);
-    return tokens;
+function detectTaskType(task: string): TaskType {
+  if (/\b(fix|bug|error|crash|fail|broken|issue)/.test(task)) return 'bug_fix';
+  if (/\b(tests?|spec|coverage)\b/.test(task)) return 'test';
+  if (/\b(add|create|implement|new|feature|support)\b/.test(task)) return 'feature_add';
+  if (/\b(refactor|clean|improve|optimize|simplify|reorganize)\b/.test(task)) return 'refactor';
+  return 'understand';
+}
+
+function isTest(node: GraphNode, root: string): boolean {
+  return node.type === 'test' || node.metadata?.isTest === true || /\/(tests?|__tests__)\/|[._]test\.|\.spec\.|\/test_/.test(node.location!.file.slice(root.length));
+}
+
+function commonFolder(symbols: GraphNode[]): string {
+  let folder = symbols[0]?.location?.file.split('/').slice(0, -1) ?? [];
+  for (const { location } of symbols) {
+    const parts = location!.file.split('/');
+    const end = folder.findIndex((part, index) => part !== parts[index]);
+    if (end >= 0) folder = folder.slice(0, end);
   }
+  return folder.join('/');
+}
 
-  /**
-   * Explain the selection strategy.
-   */
-  private explainStrategy(
-    analysis: TaskAnalysis,
-    seedCount: number,
-    selectedCount: number
-  ): string {
-    const parts: string[] = [];
+/** The words describing a symbol, each with the weight of the best place it appears. */
+function symbolWords(node: GraphNode, root: string, comment: string): Map<string, number> {
+  const words = new Map<string, number>();
+  const add = (text: string, weight: number) => {
+    for (const word of wordsIn(text)) if ((words.get(word) ?? 0) < weight) words.set(word, weight);
+  };
+  const folders = node.location!.file.slice(root.length).split('/');
+  const file = folders.pop()!.replace(/\.\w+$/, '');
+  add(node.name, NAME);
+  add(node.fullName?.split('#').slice(1).join('#') ?? '', OWNER);
+  add(`${node.summary ?? ''} ${comment}`, DESCRIPTION);
+  add(file, FILE);
+  add(folders.join(' '), FOLDER);
+  return words;
+}
 
-    parts.push(`Task type: ${analysis.type}`);
-    parts.push(`Started with ${seedCount} seed nodes`);
-    parts.push(`Expanded to ${selectedCount} nodes (depth ${analysis.expansionDepth})`);
-
-    if (analysis.requiresCallers) parts.push('Included callers');
-    if (analysis.requiresCallees) parts.push('Included callees');
-    if (analysis.requiresTests) parts.push('Included tests');
-
-    return parts.join('. ') + '.';
+/** The start of the comment above a symbol, or of its Python docstring. */
+function description(node: GraphNode, files: Map<string, string[]>): string {
+  const { file, startLine } = node.location!;
+  let lines = files.get(file);
+  if (!lines) {
+    try {
+      lines = fs.readFileSync(file, 'utf8').split('\n');
+    } catch {
+      lines = []; // deleted since the project was indexed
+    }
+    files.set(file, lines);
   }
+  if (file.endsWith('.py')) {
+    const after = lines.slice(startLine, startLine + 8);
+    const start = after.findIndex((line) => /^\s*(r?("""|''')|(def|class|return)\b)/.test(line));
+    if (start >= 0 && /"""|'''/.test(after[start])) return after.slice(start, start + 3).join(' ').slice(0, 300);
+  }
+  let first = startLine - 1;
+  while (first > 0 && /^\s*(\/\/|\/\*|\*|#(?!include|define|if|endif)|@\w)/.test(lines[first - 1] ?? '')) first--;
+  return lines.slice(first, startLine - 1).join(' ').slice(0, 300);
+}
+
+/** `readSetCookies` -> read, set, cooki. Endings go, so that `parsed`, `parser` and `parse` are one word. */
+function wordsIn(text: string, skipCommon = false): string[] {
+  const words = text.replace(/([a-z\d])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').toLowerCase().match(/[\p{L}\d]+/gu) ?? [];
+  return words.filter((word) => !skipCommon || (word.length > 1 && !STOP_WORDS.has(word))).map(stem);
+}
+
+function stem(word: string): string {
+  if (word.length <= 3) return word;
+  const base = word.replace(/(ations?|ators?|ating|ated|ate|ings?|ers?|ed|es|s|e)$/, '').replace(/([^aeiouls])\1$/, '$1').replace(/y$/, 'i');
+  return base.length >= 3 ? base : word;
 }

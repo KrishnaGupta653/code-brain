@@ -321,7 +321,7 @@ export class CodeBrainMCPServer {
         },
         {
           name: 'assemble_context',
-          description: 'Intelligently assembles the most relevant code context for a given task. Uses graph structure + importance + task analysis to select symbols within a token budget. Returns where the relevant code is and how it is connected.',
+          description: 'Finds the code relevant to a task described in plain words, using names, comments and calls. A good first step in unfamiliar code. Returns where the code is and how it is connected, most relevant first.',
           inputSchema: {
             type: 'object',
             properties: {
