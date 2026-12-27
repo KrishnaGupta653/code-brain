@@ -50,8 +50,8 @@ export async function initCommand(projectRoot: string, customDbPath?: string): P
     } else {
       configSaved = true; // Config already exists
     }
-  } catch {
-    logger.warn(`Cannot write config to project directory (${projectRoot}), using fallback location`);
+  } catch (error) {
+    logger.warn(`Cannot use ${configPath}, using fallback location: ${(error as Error).message}`);
   }
 
   // If project directory is not writable, save config next to database

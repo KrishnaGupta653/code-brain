@@ -1,11 +1,13 @@
+import { jest } from '@jest/globals';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { setupCLI } from '../src/cli/cli';
 import { indexCommand } from '../src/cli/commands/index';
 import { exportCommand } from '../src/cli/commands/export';
+import { initCommand } from '../src/cli/commands/init';
 import { CodeBrainMCPServer } from '../src/mcp/server';
-import { getDbPath } from '../src/utils/index';
+import { getDbPath, logger } from '../src/utils/index';
 
 describe('MCP server and export command', () => {
   let dir: string;
@@ -76,5 +78,13 @@ describe('MCP server and export command', () => {
     expect(command.options.map((option) => option.long)).not.toContain('--model');
     command.exitOverride().configureOutput({ writeErr: () => undefined });
     await expect(command.parseAsync(['--model', 'gpt-4'], { from: 'user' })).rejects.toThrow("unknown option '--model'");
+  });
+
+  it('says what is wrong with an unreadable config', async () => {
+    write('.codebrainrc.json', '{ not json');
+    const warn = jest.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    await initCommand(dir, path.join(dir, 'db', 'graph.db'));
+    expect(warn.mock.calls.flat().join(' ')).toMatch(/\.codebrainrc\.json.*JSON/);
+    warn.mockRestore();
   });
 });
