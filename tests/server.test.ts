@@ -110,6 +110,19 @@ describe('Graph server API', () => {
     expect(invariants.counts).toEqual(expect.objectContaining({ errors: expect.any(Number) }));
   });
 
+  it('should answer unknown API addresses with a JSON 404', async () => {
+    for (const [method, url] of [
+      ['GET', '/api/nope'],
+      ['GET', '/api/graph/nope?level=1'],
+      ['GET', '/api/repo/init'], // POST only
+      ['POST', '/api/nope'],
+    ]) {
+      const response = await fetch(`${baseUrl}${url}`, { method });
+      expect(response.status).toBe(404);
+      expect(await response.json()).toEqual({ error: 'API endpoint not found' });
+    }
+  });
+
   it('should reject source reads outside the project root', async () => {
     const outsideFile = path.join(testDir, '..', 'outside.ts');
     const response = await fetch(
