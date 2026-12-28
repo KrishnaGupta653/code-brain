@@ -52,6 +52,21 @@ describe('Graph server API', () => {
     fs.rmSync(testDir, { recursive: true, force: true });
   });
 
+  it('tells the VS Code extension where code is', async () => {
+    const get = async (url: string) => (await fetch(baseUrl + url)).json();
+    const file = path.join(testDir, 'src', 'main.ts');
+    const inFile = await get(`/api/search?file=${encodeURIComponent(file)}`);
+    expect(inFile.map((node: any) => node.name)).toEqual(expect.arrayContaining(['helper', 'main']));
+    expect(await get(`/api/search?file=${encodeURIComponent('/other/main.ts')}`)).toEqual([]);
+
+    const { callers } = await get('/api/query/callers?symbol=helper');
+    expect(callers).toMatchObject([{ name: 'main', location: { file, startLine: 6, endLine: 8 } }]);
+    expect(callers[0].location).not.toHaveProperty('text');
+    for (const { location } of [...(await get('/api/analyze/dead-code')).nodes, ...(await get('/api/analyze/bridges')).nodes]) {
+      expect(location.startLine).toBeGreaterThan(0);
+    }
+  });
+
   it('should expose rich graph, node, path, analytics, and source APIs', async () => {
     // Request level 2 for full detail
     const graphResponse = await fetch(`${baseUrl}/api/graph?level=2`);

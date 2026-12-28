@@ -62,6 +62,7 @@
 - MCP `query_pattern` ignored `namespace` and `has_edge_type`, and `not_edge_type` never found anything
 - The MCP server kept answering from the old index after `clean` and `index`
 - `export --model` did nothing and was removed; use `--max-tokens`
+- VS Code extension: dead code, bridge warnings and the importance line above functions never appeared, choosing a caller or dead function opened nothing, the `name:` filter was ignored, and an unknown symbol showed "NaN%". Its 34 type errors are fixed, and the build now checks types
 - The VS Code extension could not be packaged, because its icon file is missing from the repository
 - `query --type cycles`, `analyze` and `detect_cycles` could overflow the stack on very long call chains
 - `fn.call(...)` and `fn.apply(...)` count as calls to `fn`

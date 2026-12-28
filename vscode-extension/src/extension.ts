@@ -10,7 +10,6 @@ const deadCodeDecoration = vscode.window.createTextEditorDecorationType({
   after: {
     contentText: ' ← dead code',
     color: new vscode.ThemeColor('codeBrain.deadCode'),
-    fontSize: '11px',
     margin: '0 0 0 1em'
   }
 });
@@ -22,7 +21,6 @@ const bridgeDecoration = vscode.window.createTextEditorDecorationType({
   after: {
     contentText: ' ⚠ bridge',
     color: new vscode.ThemeColor('codeBrain.bridgeNode'),
-    fontSize: '11px',
     margin: '0 0 0 1em'
   }
 });
@@ -34,8 +32,6 @@ interface NodeData {
   fullName?: string;
   importance?: number;
   rank?: { score: number };
-  incomingCount?: number;
-  outgoingCount?: number;
   location?: {
     file: string;
     startLine: number;
@@ -43,8 +39,7 @@ interface NodeData {
   };
   metadata?: {
     isDead?: boolean;
-    isBridge?: boolean;
-    isExported?: boolean;
+    callCountIn?: number;
   };
 }
 
@@ -57,6 +52,38 @@ interface ImpactAnalysis {
   affectedTests: NodeData[];
   affectedFiles: string[];
 }
+
+interface Violation {
+  ruleId: string;
+  nodeName: string;
+  message: string;
+}
+
+/** Asks the server. An error answer becomes an exception, so it is never mistaken for a result. */
+async function getJson<T>(path: string, timeoutMs?: number): Promise<T> {
+  const res = await fetch(`${serverUrl}${path}`, timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : undefined);
+  const body = await res.json() as T & { error?: string };
+  if (!res.ok) throw new Error(body.error ?? `the server answered ${res.status}`);
+  return body;
+}
+
+/** Lets the user choose a node and opens its code. */
+async function pickNode(nodes: NodeData[], placeHolder: string, icon = ''): Promise<void> {
+  const items = nodes.map(node => ({
+    label: icon + node.name,
+    description: node.type,
+    detail: node.location?.file,
+    node
+  }));
+  const location = (await vscode.window.showQuickPick(items, { placeHolder }))?.node.location;
+  if (!location) return;
+  const position = new vscode.Position(location.startLine - 1, 0);
+  await vscode.window.showTextDocument(vscode.Uri.file(location.file), {
+    selection: new vscode.Range(position, position)
+  });
+}
+
+const samePath = (a: string, b: string) => a.replace(/\\/g, '/') === b.replace(/\\/g, '/');
 
 /**
  * Code lens provider: shows "⚡ importance: 87% | 23 callers" above each function
@@ -79,30 +106,18 @@ class ImportanceLensProvider implements vscode.CodeLensProvider {
     }
 
     try {
-      const fileName = document.uri.fsPath.split('/').pop() || '';
-      const url = `${serverUrl}/api/search?q=${encodeURIComponent(fileName)}`;
-      
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 2000);
-      
-      const res = await fetch(url, { signal: controller.signal });
-      clearTimeout(timeoutId);
-      
-      if (!res.ok) return [];
-      
-      const nodes: NodeData[] = await res.json();
+      const nodes = await getJson<NodeData[]>(`/api/search?file=${encodeURIComponent(document.uri.fsPath)}`, 2000);
 
       return nodes
         .filter(n => 
           n.location?.startLine && 
-          ['function', 'method', 'class', 'interface'].includes(n.type) &&
-          n.location.file.endsWith(fileName)
+          ['function', 'method', 'class', 'interface'].includes(n.type)
         )
         .map(n => {
           const line = (n.location!.startLine ?? 1) - 1;
           const range = new vscode.Range(line, 0, line, 0);
           const imp = ((n.rank?.score ?? n.importance ?? 0) * 100).toFixed(0);
-          const callers = n.incomingCount ?? 0;
+          const callers = n.metadata?.callCountIn ?? 0;
           const isDead = n.metadata?.isDead;
           
           let label: string;
@@ -149,17 +164,7 @@ class ImpactHoverProvider implements vscode.HoverProvider {
     if (word.length < 3) return null;
 
     try {
-      const url = `${serverUrl}/api/query/impact-full?target=${encodeURIComponent(word)}&depth=2`;
-      
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 1500);
-      
-      const res = await fetch(url, { signal: controller.signal });
-      clearTimeout(timeoutId);
-      
-      if (!res.ok) return null;
-      
-      const data: ImpactAnalysis = await res.json();
+      const data = await getJson<ImpactAnalysis>(`/api/query/impact-full?target=${encodeURIComponent(word)}&depth=2`, 1500);
 
       const md = new vscode.MarkdownString();
       md.isTrusted = true;
@@ -243,10 +248,7 @@ export function activate(context: vscode.ExtensionContext) {
         if (!symbolName) return;
 
         try {
-          const res = await fetch(
-            `${serverUrl}/api/query/impact-full?target=${encodeURIComponent(symbolName)}`
-          );
-          const data: ImpactAnalysis = await res.json();
+          const data = await getJson<ImpactAnalysis>(`/api/query/impact-full?target=${encodeURIComponent(symbolName)}`);
 
           const blastPercent = (data.blastRadius * 100).toFixed(0);
           const message = `**${symbolName}**\n\n` +
@@ -298,37 +300,14 @@ export function activate(context: vscode.ExtensionContext) {
       }
 
       try {
-        const res = await fetch(
-          `${serverUrl}/api/query/callers?symbol=${encodeURIComponent(word)}`
-        );
-        const data = await res.json();
+        const data = await getJson<{ count: number; callers: NodeData[] }>(`/api/query/callers?symbol=${encodeURIComponent(word)}`);
 
         if (data.count === 0) {
           vscode.window.showInformationMessage(`No callers found for ${word}`);
           return;
         }
 
-        const items = data.callers.map((c: NodeData) => ({
-          label: c.name,
-          description: c.type,
-          detail: c.location?.file,
-          caller: c
-        }));
-
-        const selected = await vscode.window.showQuickPick(items, {
-          placeHolder: `${data.count} callers of ${word}`
-        });
-
-        if (selected && selected.caller.location) {
-          const uri = vscode.Uri.file(selected.caller.location.file);
-          const position = new vscode.Position(
-            selected.caller.location.startLine - 1,
-            0
-          );
-          vscode.window.showTextDocument(uri, {
-            selection: new vscode.Range(position, position)
-          });
-        }
+        await pickNode(data.callers, `${data.count} callers of ${word}`);
       } catch (error) {
         vscode.window.showErrorMessage(`Failed to find callers: ${error}`);
       }
@@ -338,35 +317,14 @@ export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     vscode.commands.registerCommand('codeBrain.showDeadCode', async () => {
       try {
-        const res = await fetch(`${serverUrl}/api/analyze/dead-code`);
-        const data = await res.json();
+        const data = await getJson<{ total: number; nodes: NodeData[] }>('/api/analyze/dead-code');
 
         if (data.total === 0) {
           vscode.window.showInformationMessage('No dead code found! 🎉');
           return;
         }
 
-        const items = data.nodes.slice(0, 50).map((n: NodeData) => ({
-          label: `$(trash) ${n.name}`,
-          description: n.type,
-          detail: n.file,
-          node: n
-        }));
-
-        const selected = await vscode.window.showQuickPick(items, {
-          placeHolder: `${data.total} dead code nodes found`
-        });
-
-        if (selected && selected.node.location) {
-          const uri = vscode.Uri.file(selected.node.location.file);
-          const position = new vscode.Position(
-            selected.node.location.startLine - 1,
-            0
-          );
-          vscode.window.showTextDocument(uri, {
-            selection: new vscode.Range(position, position)
-          });
-        }
+        await pickNode(data.nodes.slice(0, 50), `${data.total} dead code nodes found`, '$(trash) ');
       } catch (error) {
         vscode.window.showErrorMessage(`Failed to fetch dead code: ${error}`);
       }
@@ -376,11 +334,10 @@ export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     vscode.commands.registerCommand('codeBrain.checkInvariants', async () => {
       try {
-        const res = await fetch(`${serverUrl}/api/analyze/invariants`);
-        const data = await res.json();
+        const data = await getJson<{ errors: Violation[]; warnings: Violation[] }>('/api/analyze/invariants');
 
-        const errors = data.errors?.length ?? 0;
-        const warnings = data.warnings?.length ?? 0;
+        const errors = data.errors.length;
+        const warnings = data.warnings.length;
 
         if (errors === 0 && warnings === 0) {
           vscode.window.showInformationMessage(
@@ -401,15 +358,15 @@ export function activate(context: vscode.ExtensionContext) {
 
         if (action === 'Show Details') {
           const items = [
-            ...(data.errors ?? []).map((e: any) => ({
+            ...data.errors.map(e => ({
               label: `$(error) ${e.message}`,
               description: e.nodeName,
-              detail: e.invariant
+              detail: e.ruleId
             })),
-            ...(data.warnings ?? []).map((w: any) => ({
+            ...data.warnings.map(w => ({
               label: `$(warning) ${w.message}`,
               description: w.nodeName,
-              detail: w.invariant
+              detail: w.ruleId
             }))
           ];
 
@@ -458,39 +415,18 @@ export function activate(context: vscode.ExtensionContext) {
           } else if (part === 'bridge') {
             params.set('is_bridge', 'true');
           } else if (part.startsWith('name:')) {
-            params.set('name_pattern', part.slice(5));
+            params.set('name', part.slice(5));
           }
         }
 
-        const res = await fetch(`${serverUrl}/api/query/pattern?${params}`);
-        const data = await res.json();
+        const data = await getJson<{ total: number; results: NodeData[] }>(`/api/query/pattern?${params}`);
 
-        if (!data.results || data.results.length === 0) {
+        if (data.results.length === 0) {
           vscode.window.showInformationMessage('No matches found');
           return;
         }
 
-        const items = data.results.map((n: NodeData) => ({
-          label: n.name,
-          description: n.type,
-          detail: n.location?.file,
-          node: n
-        }));
-
-        const selected = await vscode.window.showQuickPick(items, {
-          placeHolder: `${data.total} results`
-        });
-
-        if (selected && selected.node.location) {
-          const uri = vscode.Uri.file(selected.node.location.file);
-          const position = new vscode.Position(
-            selected.node.location.startLine - 1,
-            0
-          );
-          vscode.window.showTextDocument(uri, {
-            selection: new vscode.Range(position, position)
-          });
-        }
+        await pickNode(data.results, `${data.total} results`);
       } catch (error) {
         vscode.window.showErrorMessage(`Pattern query failed: ${error}`);
       }
@@ -503,67 +439,24 @@ export function activate(context: vscode.ExtensionContext) {
     })
   );
 
-  // Highlight dead code in active editor
-  const highlightDeadCode = async (editor: vscode.TextEditor) => {
-    const config = vscode.workspace.getConfiguration('codeBrain');
-    if (!config.get('highlightDeadCode')) return;
+  // Mark the nodes an analysis lists in the editor's file
+  const highlight = async (editor: vscode.TextEditor, setting: string, path: string, decoration: vscode.TextEditorDecorationType) => {
+    if (!vscode.workspace.getConfiguration('codeBrain').get(setting)) return;
 
     try {
-      const res = await fetch(`${serverUrl}/api/analyze/dead-code`, {
-        signal: AbortSignal.timeout(2000)
-      });
-      const data = await res.json();
-
-      const fileName = editor.document.uri.fsPath;
-      const fileNodes: NodeData[] = (data.nodes ?? []).filter((n: NodeData) =>
-        n.location?.file && fileName.endsWith(n.location.file.replace(/\\/g, '/'))
+      const { nodes } = await getJson<{ nodes: NodeData[] }>(path, 2000);
+      const ranges = nodes.flatMap(({ location }) =>
+        location && samePath(location.file, editor.document.uri.fsPath)
+          ? [new vscode.Range(location.startLine - 1, 0, location.endLine - 1, 999)]
+          : []
       );
-
-      const deadRanges = fileNodes
-        .filter(n => n.location?.startLine)
-        .map(n => new vscode.Range(
-          n.location!.startLine - 1,
-          0,
-          n.location!.endLine ?? n.location!.startLine,
-          999
-        ));
-
-      editor.setDecorations(deadCodeDecoration, deadRanges);
+      editor.setDecorations(decoration, ranges);
     } catch {
       // Silently fail if server is not running
     }
   };
-
-  // Highlight bridge nodes
-  const highlightBridges = async (editor: vscode.TextEditor) => {
-    const config = vscode.workspace.getConfiguration('codeBrain');
-    if (!config.get('showBridgeWarnings')) return;
-
-    try {
-      const res = await fetch(`${serverUrl}/api/analyze/bridges`, {
-        signal: AbortSignal.timeout(2000)
-      });
-      const data = await res.json();
-
-      const fileName = editor.document.uri.fsPath;
-      const fileNodes: NodeData[] = (data.nodes ?? []).filter((n: NodeData) =>
-        n.location?.file && fileName.endsWith(n.location.file.replace(/\\/g, '/'))
-      );
-
-      const bridgeRanges = fileNodes
-        .filter(n => n.location?.startLine)
-        .map(n => new vscode.Range(
-          n.location!.startLine - 1,
-          0,
-          n.location!.endLine ?? n.location!.startLine,
-          999
-        ));
-
-      editor.setDecorations(bridgeDecoration, bridgeRanges);
-    } catch {
-      // Silently fail
-    }
-  };
+  const highlightDeadCode = (editor: vscode.TextEditor) => highlight(editor, 'highlightDeadCode', '/api/analyze/dead-code', deadCodeDecoration);
+  const highlightBridges = (editor: vscode.TextEditor) => highlight(editor, 'showBridgeWarnings', '/api/analyze/bridges', bridgeDecoration);
 
   // Apply decorations on editor change
   context.subscriptions.push(
@@ -599,18 +492,10 @@ export function activate(context: vscode.ExtensionContext) {
  */
 async function checkServerHealth() {
   try {
-    const res = await fetch(`${serverUrl}/api/stats`, {
-      signal: AbortSignal.timeout(2000)
-    });
-    
-    if (res.ok) {
-      const data = await res.json();
-      statusBarItem.text = `$(graph) code-brain (${data.nodeCount} nodes)`;
-      statusBarItem.backgroundColor = undefined;
-      statusBarItem.tooltip = `code-brain server running\n${data.nodeCount} nodes, ${data.edgeCount} edges`;
-    } else {
-      throw new Error('Server returned error');
-    }
+    const data = await getJson<{ nodeCount: number; edgeCount: number }>('/api/stats', 2000);
+    statusBarItem.text = `$(graph) code-brain (${data.nodeCount} nodes)`;
+    statusBarItem.backgroundColor = undefined;
+    statusBarItem.tooltip = `code-brain server running\n${data.nodeCount} nodes, ${data.edgeCount} edges`;
   } catch (error) {
     statusBarItem.text = '$(graph) code-brain (offline)';
     statusBarItem.backgroundColor = new vscode.ThemeColor(

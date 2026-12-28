@@ -2,6 +2,7 @@ import type { Express } from "express";
 import fs from "fs";
 import { InvariantDetector, Violation } from "../../graph/invariants.js";
 import type { ServerContext } from "../context.js";
+import { stripSourceText } from "../sanitize.js";
 
 /** Code quality reports under /api/analyze. */
 export function registerAnalysisRoutes(app: Express, ctx: ServerContext): void {
@@ -80,7 +81,7 @@ export function registerAnalysisRoutes(app: Express, ctx: ServerContext): void {
     try {
       const deadNodes = ctx.graph.getNodes()
         .filter(n => n.metadata?.isDead === true)
-        .map(n => ({ id: n.id, name: n.name, type: n.type, file: n.location?.file, importance: n.importance }))
+        .map(n => ({ id: n.id, name: n.name, type: n.type, file: n.location?.file, location: n.location && stripSourceText(n.location), importance: n.importance }))
         .sort((a, b) => (b.importance ?? 0) - (a.importance ?? 0));
       res.json({ total: deadNodes.length, nodes: deadNodes });
     } catch (err) {
@@ -93,7 +94,7 @@ export function registerAnalysisRoutes(app: Express, ctx: ServerContext): void {
     try {
       const bridgeNodes = ctx.graph.getNodes()
         .filter(n => n.metadata?.isBridge === true)
-        .map(n => ({ id: n.id, name: n.name, type: n.type, file: n.location?.file, importance: n.importance }))
+        .map(n => ({ id: n.id, name: n.name, type: n.type, file: n.location?.file, location: n.location && stripSourceText(n.location), importance: n.importance }))
         .sort((a, b) => (b.importance ?? 0) - (a.importance ?? 0));
       res.json({ total: bridgeNodes.length, nodes: bridgeNodes });
     } catch (err) {

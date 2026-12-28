@@ -3,11 +3,18 @@ import { ImpactTracer } from "../../retrieval/impact-tracer.js";
 import { PatternQueryEngine } from "../../retrieval/pattern-query.js";
 import { GraphNode } from "../../types/models.js";
 import { toUiNode, type ServerContext } from "../context.js";
-import { sanitizeEdge, sanitizeInput, sanitizeNode } from "../sanitize.js";
+import { sanitizeEdge, sanitizeInput, sanitizeNode, stripSourceText } from "../sanitize.js";
 
 /** Questions about the graph: search, paths, callers, callees, impact, patterns and totals. */
 export function registerQueryRoutes(app: Express, ctx: ServerContext): void {
   app.get("/api/search", (req, res) => {
+    // Everything in one file, by its full path. Editors show it next to the code.
+    if (req.query.file) {
+      const file = String(req.query.file).replace(/\\/g, "/");
+      res.json(ctx.graph.getNodes().filter((node) => node.location?.file.replace(/\\/g, "/") === file).map((node) => toUiNode(ctx, node)));
+      return;
+    }
+
     const pattern = sanitizeInput(String(req.query.q || "").trim(), 500);
     if (!pattern) {
       res.status(400).json({ error: "Query parameter q is required" });
@@ -77,7 +84,8 @@ export function registerQueryRoutes(app: Express, ctx: ServerContext): void {
         id: n.id,
         name: n.name,
         type: n.type,
-        file: n.location?.file
+        file: n.location?.file,
+        location: n.location && stripSourceText(n.location)
       }))
     });
   });
