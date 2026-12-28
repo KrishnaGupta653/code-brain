@@ -5,8 +5,7 @@
 import { QueryEngine } from '../../retrieval/query.js';
 import { ImpactTracer } from '../../retrieval/impact-tracer.js';
 import { InvariantDetector } from '../../graph/invariants.js';
-import { SQLiteStorage } from '../../storage/index.js';
-import { getDbPath } from '../../utils/index.js';
+import { openIndex } from '../open-index.js';
 
 export interface CICommandOptions {
   files?: string;  // Comma-separated list of files
@@ -21,7 +20,7 @@ export async function impactCommand(
   options: CICommandOptions = {}
 ): Promise<void> {
   try {
-    const storage = new SQLiteStorage(getDbPath(projectRoot));
+    const storage = openIndex(projectRoot);
     const graph = storage.loadGraph(projectRoot);
     const tracer = new ImpactTracer(graph);
 
@@ -113,7 +112,7 @@ export async function invariantsCommand(
   options: CICommandOptions = {}
 ): Promise<void> {
   try {
-    const storage = new SQLiteStorage(getDbPath(projectRoot));
+    const storage = openIndex(projectRoot);
     const graph = storage.loadGraph(projectRoot);
     const detector = new InvariantDetector(graph);
 
@@ -181,7 +180,7 @@ export async function deadCodeCommand(
   options: CICommandOptions = {}
 ): Promise<void> {
   try {
-    const storage = new SQLiteStorage(getDbPath(projectRoot));
+    const storage = openIndex(projectRoot);
     const graph = storage.loadGraph(projectRoot);
     const queryEngine = new QueryEngine(graph, storage, projectRoot);
 

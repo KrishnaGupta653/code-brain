@@ -1,4 +1,4 @@
-export { Logger, LogLevel, logger } from './logger.js';
+export { Logger, LogLevel, logger, UsageError } from './logger.js';
 export {
   CodeBrainError,
   ParserError,

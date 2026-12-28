@@ -10,12 +10,12 @@ import path from 'path';
 import { ContextAssembler, SYMBOL_TYPES } from '../../retrieval/context-assembler.js';
 import { GraphModel } from '../../graph/model.js';
 import { ConfigManager } from '../../config/index.js';
-import { SQLiteStorage } from '../../storage/index.js';
 import { HybridSearchEngine } from '../../retrieval/hybrid-search.js';
 import { QueryEngine } from '../../retrieval/query.js';
 import { createEmbeddingProvider, resolveApiKey } from '../../embeddings/index.js';
 import { EmbeddingConfig } from '../../embeddings/provider.js';
-import { logger, getDbPath, hashFile } from '../../utils/index.js';
+import { openIndex } from '../open-index.js';
+import { logger, hashFile } from '../../utils/index.js';
 import { loadEnv, getChatProvider, getChatModel } from '../../utils/env.js';
 import { GraphNode, GraphEdge } from '../../types/models.js';
 
@@ -36,14 +36,8 @@ export async function chatCommand(
 
     // 1. Load config + storage
     const config = new ConfigManager(projectRoot).getConfig();
-    const dbPath = getDbPath(projectRoot);
-    const storage = new SQLiteStorage(dbPath);
+    const storage = openIndex(projectRoot);
     const graph = storage.loadGraph(projectRoot);
-    const project = storage.getProject(projectRoot);
-
-    if (!project) {
-      throw new Error('Project not indexed. Run "code-brain index" first.');
-    }
 
     // 2. Build hybrid search if embeddings are available
     let embeddingProvider = null;

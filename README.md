@@ -36,8 +36,6 @@ code-brain index     # reads the code and builds the graph
 code-brain graph     # opens the UI server at http://localhost:3000
 ```
 
-Add `.codebrain/` to that project's `.gitignore`.
-
 After changing code, run `code-brain update`, or leave `code-brain watch` running in a second terminal. An open UI refreshes by itself.
 
 ### Using the UI
@@ -67,7 +65,7 @@ Or let the assistant query the graph directly over MCP. For Claude Code:
 claude mcp add code-brain -- code-brain mcp
 ```
 
-Run it inside a project you have already indexed. The assistant can then ask who calls a function, what a change would affect, or for the code relevant to a task, and gets back names with exact files and lines. This is much cheaper than pasting an export, because it only fetches what each question needs.
+Run it inside a project you have already indexed. Before each answer it checks for edited files and updates the index, so the assistant also sees code it has just written. The assistant can then ask who calls a function, what a change would affect, or for the code relevant to a task, and gets back names with exact files and lines. This is much cheaper than pasting an export, because it only fetches what each question needs.
 
 `code-brain chat "how does login work?"` answers from the terminal; it needs `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or a local Ollama. The matching source code is sent to the provider you pick; with Ollama it stays on your computer.
 
@@ -114,7 +112,7 @@ Run it inside a project you have already indexed. The assistant can then ask who
 
 ### AI Integration
 - **MCP Server**: Model Context Protocol for AI assistants
-- **Multi-Provider Chat**: Anthropic Claude, OpenAI GPT-4, Ollama (local)
+- **Multi-Provider Chat**: Anthropic Claude, OpenAI, Ollama (local)
 - **Embeddings**: OpenAI, Anthropic/Voyage, Ollama support
 - **Hierarchical Exports**: Project → Modules → Symbols structure
 
@@ -183,7 +181,7 @@ Checked against each project's own documentation on 28 December 2026. "Not liste
 | **Circular dependencies** | Yes | Yes | Yes | Not listed | Not listed | Not listed |
 | **Unused code** | Yes | Not listed | Not listed | With a paid JetBrains plugin | Not listed | Not listed |
 | **Git churn hotspots** | Yes | Not listed | Not listed | Not listed | Commit and diff search | Not listed |
-| **Updates as you edit** | Yes, with `watch` | Yes, automatic | Yes, with `watch` | Not listed | Not listed | Not listed |
+| **Updates as you edit** | Yes: automatic over MCP, with `watch` elsewhere | Yes, automatic | Yes, with `watch` | Not listed | Not listed | Not listed |
 
 **Choose something else if** you need a language outside our list (CodeGraph, Graphify, Serena), exact references and safe renames (Serena), documents and images in the same graph (Graphify), or search across many company repositories (Sourcegraph). CodeGraph and Graphify are also far more widely used.
 
@@ -375,13 +373,13 @@ code-brain analyze --format json
 
 ### `code-brain mcp`
 
-Start Model Context Protocol server for AI assistants (Claude, GPT-4, etc.):
+Start Model Context Protocol server for AI assistants:
 
 ```bash
 code-brain mcp
 ```
 
-The MCP server provides 7 tools:
+It updates the index by itself when files have changed. It provides 11 tools:
 - `get_graph_export` - Export code graph in AI format
 - `search_symbols` - Search for symbols
 - `find_callers` - Find callers of a symbol
@@ -389,6 +387,10 @@ The MCP server provides 7 tools:
 - `detect_cycles` - Detect circular dependencies
 - `find_dead_exports` - Find unused exports
 - `analyze_impact` - Analyze impact of changes
+- `semantic_search` - Search by words or, with embeddings, by meaning
+- `query_pattern` - Find code by its structure
+- `check_invariants` - Check architecture rules
+- `assemble_context` - Collect the code relevant to a task
 
 ### `code-brain graph`
 
@@ -511,7 +513,6 @@ Provides:
 ### Parallel Parsing
 
 Automatically uses worker threads for large repositories:
-- 3-5x faster on multi-core systems
 - Automatic batch processing
 - Fault-tolerant (continues on errors)
 

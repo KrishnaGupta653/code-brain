@@ -203,32 +203,12 @@ export class InvariantDetector {
       type: 'layer_dependency',
       severity: 'warning',
       check: (graph) => {
-        const violations: Violation[] = [];
-        const visited = new Set<string>();
-
-        for (const node of graph.getNodes()) {
-          if (visited.has(node.id)) continue;
-
-          const cycle = this.detectCycleFrom(graph, node.id, new Set(), []);
-          if (cycle.length > 0) {
-            // Mark all nodes in cycle as visited
-            cycle.forEach(id => visited.add(id));
-
-            // Add violation for first node
-            const cycleNodes = cycle
-              .map(id => graph.getNode(id))
-              .filter((n): n is GraphNode => n !== null);
-
-            violations.push({
-              ruleId: 'no-circular-deps',
-              severity: 'warning',
-              node,
-              message: `Circular dependency: ${cycleNodes.map(n => n.name).join(' → ')}`,
-            });
-          }
-        }
-
-        return violations;
+        return this.importCycles(graph).map((cycle) => ({
+          ruleId: 'no-circular-deps',
+          severity: 'warning',
+          node: cycle[0],
+          message: `Circular dependency: ${cycle.map((node) => node.name).join(' → ')}`,
+        }));
       },
     });
 
@@ -420,34 +400,27 @@ export class InvariantDetector {
     });
   }
 
-  /**
-   * Detect cycle from a starting node using DFS.
-   */
-  private detectCycleFrom(
-    graph: GraphModel,
-    nodeId: string,
-    visiting: Set<string>,
-    path: string[]
-  ): string[] {
-    if (visiting.has(nodeId)) {
-      // Found cycle
-      const cycleStart = path.indexOf(nodeId);
-      return path.slice(cycleStart);
-    }
+  /** Import cycles, found in one pass: each node is entered once, whatever number of paths lead to it. */
+  private importCycles(graph: GraphModel): GraphNode[][] {
+    const cycles: GraphNode[][] = [];
+    const done = new Set<string>();
+    const path: string[] = [];
 
-    visiting.add(nodeId);
-    path.push(nodeId);
-
-    const outgoing = graph.getOutgoingEdges(nodeId)
-      .filter(e => e.type === 'IMPORTS' || e.type === 'DEPENDS_ON');
-
-    for (const edge of outgoing) {
-      const cycle = this.detectCycleFrom(graph, edge.to, new Set(visiting), [...path]);
-      if (cycle.length > 0) {
-        return cycle;
+    const visit = (id: string): void => {
+      const start = path.indexOf(id);
+      if (start >= 0) {
+        cycles.push(path.slice(start).map((member) => graph.getNode(member)!));
+        return;
       }
-    }
+      if (done.has(id) || !graph.getNode(id)) return;
+      path.push(id);
+      const imported = graph.getOutgoingEdges(id).filter((edge) => edge.type === 'IMPORTS' || edge.type === 'DEPENDS_ON');
+      for (const target of new Set(imported.map((edge) => edge.to))) visit(target);
+      path.pop();
+      done.add(id);
+    };
 
-    return [];
+    for (const node of graph.getNodes()) visit(node.id);
+    return cycles;
   }
 }

@@ -59,12 +59,12 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/code-brain/code-brain.git"
+    "url": "git+https://github.com/KrishnaGupta653/code-brain.git"
   },
   "bugs": {
-    "url": "https://github.com/code-brain/code-brain/issues"
+    "url": "https://github.com/KrishnaGupta653/code-brain/issues"
   },
-  "homepage": "https://github.com/code-brain/code-brain#readme",
+  "homepage": "https://github.com/KrishnaGupta653/code-brain#readme",
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.29.0",
     "adm-zip": "^0.6.1",
@@ -147,7 +147,6 @@
     "dist",
     "python",
     "ui/dist",
-    "vscode-extension",
     "docs",
     "README.md",
     "LICENSE",

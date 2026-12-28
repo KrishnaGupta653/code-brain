@@ -16,6 +16,7 @@ import { InvariantDetector, Violation } from '../graph/invariants.js';
 import { describeCalls, describeImpact, describeRelations, listSymbols } from './format.js';
 import { ContextAssembler } from '../retrieval/context-assembler.js';
 import { GraphNode, QueryResult } from '../types/models.js';
+import { requireIndex } from '../cli/open-index.js';
 import { getDbPath, logger, normalizeProjectRoot, VERSION } from '../utils/index.js';
 
 // Zod schemas for tool inputs
@@ -79,6 +80,7 @@ export class CodeBrainMCPServer {
   private server: Server;
   private storageCache: Map<string, { storage: SQLiteStorage; file: string | null }> = new Map();
   private graphCache: Map<string, { graph: any; loadedAt: number }> = new Map();
+  private updates: Map<string, Promise<void>> = new Map();
   private readonly GRAPH_CACHE_TTL = 30_000; // 30 seconds
 
   constructor() {
@@ -335,34 +337,10 @@ export class CodeBrainMCPServer {
       const { name, arguments: args } = request.params;
 
       try {
-        switch (name) {
-          case 'get_graph_export':
-            return await this.handleGetGraphExport(args);
-          case 'get_graph_export_cbv2':
-            return await this.handleGetGraphExportCBv2(args);
-          case 'search_symbols':
-            return await this.handleSearchSymbols(args);
-          case 'find_callers':
-            return await this.handleFindCallers(args);
-          case 'find_callees':
-            return await this.handleFindCallees(args);
-          case 'detect_cycles':
-            return await this.handleDetectCycles(args);
-          case 'find_dead_exports':
-            return await this.handleFindDeadExports(args);
-          case 'analyze_impact':
-            return await this.handleAnalyzeImpact(args);
-          case 'semantic_search':
-            return await this.handleSemanticSearch(args);
-          case 'query_pattern':
-            return await this.handleQueryPattern(args);
-          case 'check_invariants':
-            return await this.handleCheckInvariants(args);
-          case 'assemble_context':
-            return await this.handleAssembleContext(args);
-          default:
-            throw new Error(`Unknown tool: ${name}`);
-        }
+        const outdated = await this.bringUpToDate(String(args?.project_path || process.cwd()));
+        const result = await this.callTool(name, args);
+        if (outdated) result.content.push({ type: 'text', text: outdated });
+        return result;
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : String(error);
         return {
@@ -376,6 +354,60 @@ export class CodeBrainMCPServer {
         };
       }
     });
+  }
+
+  /**
+   * The assistant edits code between questions, so the index has to follow. Checking takes
+   * well under a second; the index is only rebuilt when a file changed.
+   * Returns a warning for the assistant when that fails.
+   */
+  private async bringUpToDate(projectPath: string): Promise<string | undefined> {
+    const root = normalizeProjectRoot(projectPath);
+    requireIndex(root);
+    // Assistants ask several questions at once; one update serves them all.
+    let update = this.updates.get(root);
+    if (!update) {
+      update = import('../cli/commands/update.js')
+        .then(({ updateCommand }) => updateCommand(root))
+        .finally(() => this.updates.delete(root));
+      this.updates.set(root, update);
+    }
+    try {
+      await update;
+    } catch (error) {
+      return `Warning: the index could not be updated (${(error as Error).message}), so this answer may not include recent edits.`;
+    }
+  }
+
+  private async callTool(name: string, args: unknown) {
+    switch (name) {
+      case 'get_graph_export':
+        return await this.handleGetGraphExport(args);
+      case 'get_graph_export_cbv2':
+        return await this.handleGetGraphExportCBv2(args);
+      case 'search_symbols':
+        return await this.handleSearchSymbols(args);
+      case 'find_callers':
+        return await this.handleFindCallers(args);
+      case 'find_callees':
+        return await this.handleFindCallees(args);
+      case 'detect_cycles':
+        return await this.handleDetectCycles(args);
+      case 'find_dead_exports':
+        return await this.handleFindDeadExports(args);
+      case 'analyze_impact':
+        return await this.handleAnalyzeImpact(args);
+      case 'semantic_search':
+        return await this.handleSemanticSearch(args);
+      case 'query_pattern':
+        return await this.handleQueryPattern(args);
+      case 'check_invariants':
+        return await this.handleCheckInvariants(args);
+      case 'assemble_context':
+        return await this.handleAssembleContext(args);
+      default:
+        throw new Error(`Unknown tool: ${name}`);
+    }
   }
 
   private async queryEngine(projectPath: string): Promise<QueryEngine> {
@@ -395,6 +427,7 @@ export class CodeBrainMCPServer {
       this.invalidateCache(normalizedProjectPath);
     }
 
+    requireIndex(normalizedProjectPath);
     const storage = new SQLiteStorage(dbPath);
     this.storageCache.set(normalizedProjectPath, { storage, file: fileIdentity(dbPath) });
     

@@ -1,19 +1,7 @@
 import { indexCommand } from './index.js';
-import { logger, getDbPath, hashFile, scanSourceFiles } from '../../utils/index.js';
+import { changedFiles } from '../open-index.js';
+import { logger, getDbPath } from '../../utils/index.js';
 import { SQLiteStorage } from '../../storage/index.js';
-import { ConfigManager } from '../../config/index.js';
-
-/** How many files differ from the ones the index was made from. */
-export function changedFiles(projectRoot: string, storage: SQLiteStorage): { changed: number; deleted: number } {
-  const config = new ConfigManager(projectRoot).getConfig();
-  const files = scanSourceFiles(projectRoot, config.include || ['**'], config.exclude || ['node_modules', 'dist']);
-  const known = storage.getFileHashes(projectRoot);
-  const present = new Set(files);
-  return {
-    changed: files.filter((file) => known.get(file) !== hashFile(file)).length,
-    deleted: [...known.keys()].filter((file) => !present.has(file)).length,
-  };
-}
 
 /**
  * Brings the graph up to date. Links depend on every file's symbols, so the graph is

@@ -5,8 +5,8 @@
  */
 
 import { ConfigManager } from '../../config/index.js';
-import { SQLiteStorage } from '../../storage/index.js';
-import { logger, getDbPath } from '../../utils/index.js';
+import { openIndex } from '../open-index.js';
+import { logger } from '../../utils/index.js';
 import {
   createEmbeddingProvider,
   resolveApiKey,
@@ -109,8 +109,7 @@ export async function embeddingsCommand(
   logger.info(`Using ${provider.name} provider with model ${provider.model}`);
 
   // Open storage
-  const dbPath = getDbPath(projectRoot);
-  const storage = new SQLiteStorage(dbPath);
+  const storage = openIndex(projectRoot);
 
   try {
     // Create generator
@@ -174,8 +173,7 @@ export async function embeddingsCommand(
 }
 
 async function showStats(projectRoot: string): Promise<void> {
-  const dbPath = getDbPath(projectRoot);
-  const storage = new SQLiteStorage(dbPath);
+  const storage = openIndex(projectRoot);
 
   try {
     const stats = storage.getEmbeddingStats(projectRoot);
@@ -199,8 +197,7 @@ async function showStats(projectRoot: string): Promise<void> {
 }
 
 async function clearEmbeddings(projectRoot: string): Promise<void> {
-  const dbPath = getDbPath(projectRoot);
-  const storage = new SQLiteStorage(dbPath);
+  const storage = openIndex(projectRoot);
 
   try {
     const stats = storage.getEmbeddingStats(projectRoot);

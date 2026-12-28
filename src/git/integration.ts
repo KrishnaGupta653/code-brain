@@ -116,7 +116,7 @@ export class GitIntegration {
 
       logger.debug(`Analyzed git history for ${stats.size} files`);
     } catch (error) {
-      logger.warn('Failed to get git file stats', error);
+      logger.warn(`Could not read git history: ${(error as Error).message.trim()}`);
     }
 
     return stats;

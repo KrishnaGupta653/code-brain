@@ -4,7 +4,7 @@
 import { SQLiteStorage } from '../../storage/index.js';
 import { GraphModel } from '../../graph/model.js';
 import { GraphNode } from '../../types/models.js';
-import { changedFiles } from './update.js';
+import { changedFiles } from '../open-index.js';
 import { ExportEngine } from '../../retrieval/export.js';
 import { logger, getDbPath } from '../../utils/index.js';
 import fs from 'fs';

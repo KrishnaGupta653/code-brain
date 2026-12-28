@@ -1,7 +1,7 @@
 import { QueryEngine } from '../../retrieval/query.js';
-import { SQLiteStorage } from '../../storage/index.js';
 import { GitIntegration } from '../../git/index.js';
-import { logger, getDbPath } from '../../utils/index.js';
+import { openIndex } from '../open-index.js';
+import { logger } from '../../utils/index.js';
 
 export interface AnalyzeCommandOptions {
   includeGit?: boolean;
@@ -12,8 +12,8 @@ export async function analyzeCommand(
   projectRoot: string,
   options: AnalyzeCommandOptions = {}
 ): Promise<void> {
+  const storage = openIndex(projectRoot);
   try {
-    const storage = new SQLiteStorage(getDbPath(projectRoot));
     const graph = storage.loadGraph(projectRoot);
     const queryEngine = new QueryEngine(graph, storage, projectRoot);
     const stats = graph.getStats();

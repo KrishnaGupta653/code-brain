@@ -2,8 +2,8 @@
  * Summarize command - Generate LLM-powered summaries for modules.
  */
 
-import { getDbPath, logger } from '../../utils/index.js';
-import { SQLiteStorage } from '../../storage/index.js';
+import { openIndex } from '../open-index.js';
+import { logger } from '../../utils/index.js';
 import { getAnthropicClient, isAnthropicConfigured } from '../../llm/index.js';
 import { SummaryGenerator } from '../../llm/summary-generator.js';
 
@@ -29,7 +29,7 @@ export async function summarizeCommand(projectRoot: string, options: SummarizeCo
     process.exit(1);
   }
 
-  const storage = new SQLiteStorage(getDbPath(projectRoot));
+  const storage = openIndex(projectRoot);
   const graph = storage.loadGraph(projectRoot);
 
   const generator = new SummaryGenerator({

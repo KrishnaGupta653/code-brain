@@ -6,7 +6,12 @@ import { setupCLI } from '../src/cli/cli';
 import { indexCommand } from '../src/cli/commands/index';
 import { exportCommand } from '../src/cli/commands/export';
 import { initCommand } from '../src/cli/commands/init';
+import { queryCommand } from '../src/cli/commands/query';
+import { InvariantDetector } from '../src/graph/invariants';
+import { SQLiteStorage } from '../src/storage/index';
 import { CodeBrainMCPServer } from '../src/mcp/server';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { getDbPath, logger } from '../src/utils/index';
 
 describe('MCP server and export command', () => {
@@ -53,13 +58,56 @@ describe('MCP server and export command', () => {
     expect(await search('Cart')).toContain('Cart:1-1');
 
     fs.rmSync(path.dirname(getDbPath(dir)), { recursive: true });
-    expect(await search('Cart')).toBe('None found.');
+    await expect(search('Cart')).rejects.toThrow('not indexed yet');
+    expect(fs.existsSync(getDbPath(dir))).toBe(false);
 
-    fs.rmSync(path.dirname(getDbPath(dir)), { recursive: true });
     write('src/shop/cart.ts', 'export class Basket {}\n');
     await indexCommand(dir);
     expect(await search('Cart')).not.toContain('Cart:1-1');
     expect(await search('Basket')).toContain('Basket:1-1');
+  });
+
+  it('answers an assistant with the code as it is now', async () => {
+    const [near, far] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'test', version: '1' });
+    await start().server.connect(far);
+    await client.connect(near);
+    const ask = (name: string, args: object = {}): any => client.callTool({ name, arguments: { project_path: dir, ...args } });
+
+    const notIndexed = await ask('find_dead_exports');
+    expect(notIndexed.isError).toBe(true);
+    expect(text(notIndexed)).toContain('not indexed yet');
+
+    await indexCommand(dir);
+    write('src/shop/pay.ts', "import { login } from '../auth/login.js';\nexport function pay() { return login(); }\n");
+    const [callers, found] = await Promise.all([ask('find_callers', { symbol: 'login' }), ask('search_symbols', { query: 'pay' })]);
+    expect(text(callers)).toContain('pay:2');
+    expect(text(found)).toContain('pay:2-2');
+    await client.close();
+  });
+
+  it('refuses a query it cannot answer instead of finding nothing', async () => {
+    await expect(queryCommand(dir, { type: 'dead-exports' })).rejects.toThrow('not indexed yet');
+    await indexCommand(dir);
+    await expect(queryCommand(dir, { type: 'callers', symbol: 'missing' })).rejects.toThrow('Symbol not found: missing');
+    await expect(queryCommand(dir, { type: 'bogus' as any })).rejects.toThrow('Unknown query type');
+    await expect(queryCommand(dir, { type: 'callers', symbol: 'login' })).resolves.toBeUndefined();
+  });
+
+  it('reports an import cycle once, for a file that is in it', async () => {
+    write('src/a.ts', "import { b } from './b.js';\nexport const a = () => b();\n");
+    write('src/b.ts', "import { a } from './a.js';\nexport const b = () => a();\n");
+    write('src/0-outside.ts', "import { a } from './a.js';\na();\n");
+    // Every layer imports both files of the next one: 2^30 paths, but only 60 files.
+    for (let i = 0; i < 30; i++) for (const side of ['l', 'r']) {
+      write(`src/deep/${side}${i}.ts`, i === 29 ? 'export const x = 1;\n' : `import './l${i + 1}.js';\nimport './r${i + 1}.js';\n`);
+    }
+    await indexCommand(dir);
+    const storage = new SQLiteStorage(getDbPath(dir));
+    const cycles = new InvariantDetector(storage.loadGraph(dir)).checkInvariants().warnings.filter((v) => v.ruleId === 'no-circular-deps');
+    storage.close();
+    expect(cycles).toHaveLength(1);
+    expect(cycles[0].node.name).toMatch(/^src\/[ab]\.ts$/);
   });
 
   it('filters pattern queries by namespace', async () => {

@@ -8,6 +8,9 @@ export enum LogLevel {
   SUCCESS = 'success'
 }
 
+/** A mistake in how a command was used. Its message is the whole story, so no stack trace is printed. */
+export class UsageError extends Error {}
+
 export class Logger {
   private level: LogLevel = LogLevel.INFO;
 
@@ -52,7 +55,7 @@ export class Logger {
           console.error(chalk.red(error));
         } else if (error instanceof Error) {
           console.error(chalk.red(error.message));
-          if (error.stack) {
+          if (error.stack && !(error instanceof UsageError)) {
             console.error(chalk.red(error.stack));
           }
         } else {

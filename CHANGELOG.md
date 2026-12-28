@@ -8,6 +8,7 @@
 - Links between files in the UI now include function calls, not only imports
 
 ### Changed
+- The MCP server updates the index before it answers when files have changed, so an assistant sees the code it has just written
 - Indexing writes only what changed. On an 887,000-line project a first index went from 59 to 18 seconds and an update from over a minute to 11
 - The database is less than half the size. Existing ones are upgraded automatically, once
 - Symbol IDs no longer depend on line numbers
@@ -36,6 +37,11 @@
 - Removed seven optional grammar packages (Dart, Dockerfile, HCL, SQL, TOML, Vue, YAML) whose requested versions were never published. They never installed, and they broke `npm ci` after any package update
 
 ### Fixed
+- Queries, reports and MCP answers in a project that was never indexed said "none found". They now say to run `index`, and warn when the index is out of date
+- `query` reported "0 callers" for a name that does not exist, and exited with success for an unknown query type
+- The circular-dependency rule listed a cycle more than once, could blame a file outside it, and could take forever on layered imports
+- The npm package contained the VS Code extension's installed packages: 30 MB instead of 0.6
+- `init` keeps the database out of git by itself
 - Every update discarded AI summaries and embeddings, and made `diff` report the whole project as changed
 - `watch` ignored any project whose path contained "dist"
 - Non-TypeScript files over 32 KB were dropped, and one syntax error discarded a whole file

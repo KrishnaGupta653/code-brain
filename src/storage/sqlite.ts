@@ -291,7 +291,7 @@ export class SQLiteStorage {
       const sqliteVec = require('sqlite-vec');
       sqliteVec.load(this.db);
       this.sqliteVecAvailable = true;
-      logger.info('✓ sqlite-vec extension loaded successfully');
+      logger.debug('sqlite-vec extension loaded');
     } catch {
       logger.warn('sqlite-vec not available, falling back to full-scan vector search');
       this.sqliteVecAvailable = false;

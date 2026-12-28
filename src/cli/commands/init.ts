@@ -22,6 +22,10 @@ export async function initCommand(projectRoot: string, customDbPath?: string): P
 
   const codebrainDir = path.dirname(dbPath);
   fs.mkdirSync(codebrainDir, { recursive: true });
+  // Keeps the database out of git without touching the project's own .gitignore.
+  if (path.basename(codebrainDir) === '.codebrain') {
+    fs.writeFileSync(path.join(codebrainDir, '.gitignore'), '*\n');
+  }
 
   // Try to save config in project directory, fall back to db directory if project is not writable
   const configPath = path.join(projectRoot, '.codebrainrc.json');

@@ -1,10 +1,10 @@
 import { QueryEngine } from '../../retrieval/query.js';
-import { SQLiteStorage } from '../../storage/index.js';
 import { HybridSearchEngine } from '../../retrieval/hybrid-search.js';
 import { createEmbeddingProvider, resolveApiKey } from '../../embeddings/index.js';
 import { EmbeddingConfig } from '../../embeddings/provider.js';
 import { ConfigManager } from '../../config/index.js';
-import { logger, getDbPath } from '../../utils/index.js';
+import { openIndex } from '../open-index.js';
+import { logger, UsageError } from '../../utils/index.js';
 
 export interface QueryCommandOptions {
   type?: 'callers' | 'callees' | 'cycles' | 'dead-exports' | 'orphans' | 'impact' | 'path' | 'search';
@@ -20,8 +20,8 @@ export async function queryCommand(
   projectRoot: string,
   options: QueryCommandOptions = {}
 ): Promise<void> {
+  const storage = openIndex(projectRoot);
   try {
-    const storage = new SQLiteStorage(getDbPath(projectRoot));
     const graph = storage.loadGraph(projectRoot);
     const queryEngine = new QueryEngine(graph, storage, projectRoot);
 
@@ -31,8 +31,7 @@ export async function queryCommand(
     switch (type) {
       case 'search': {
         if (!options.text) {
-          logger.error('--text is required for search query');
-          return;
+          throw new UsageError('--text is required for search query');
         }
 
         // Check if hybrid search is requested and available
@@ -99,9 +98,9 @@ export async function queryCommand(
       }
       case 'callers': {
         if (!options.symbol) {
-          logger.error('--symbol is required for callers query');
-          return;
+          throw new UsageError('--symbol is required for callers query');
         }
+        requireSymbol(queryEngine, options.symbol);
         const callers = queryEngine.findCallers(options.symbol);
         logger.info(`Found ${callers.length} callers of ${options.symbol}:`);
         callers.slice(0, limit).forEach(node => {
@@ -112,9 +111,9 @@ export async function queryCommand(
 
       case 'callees': {
         if (!options.symbol) {
-          logger.error('--symbol is required for callees query');
-          return;
+          throw new UsageError('--symbol is required for callees query');
         }
+        requireSymbol(queryEngine, options.symbol);
         const callees = queryEngine.findCallees(options.symbol);
         logger.info(`Found ${callees.length} callees from ${options.symbol}:`);
         callees.slice(0, limit).forEach(node => {
@@ -155,9 +154,9 @@ export async function queryCommand(
 
       case 'impact': {
         if (!options.symbol) {
-          logger.error('--symbol is required for impact query');
-          return;
+          throw new UsageError('--symbol is required for impact query');
         }
+        requireSymbol(queryEngine, options.symbol);
         const impact = queryEngine.findImpact(options.symbol);
         logger.info(`Impact analysis for ${options.symbol}:`);
         console.log(`\nImpacted files: ${impact.impactedFiles.length}`);
@@ -177,8 +176,7 @@ export async function queryCommand(
 
       case 'path': {
         if (!options.from || !options.to) {
-          logger.error('--from and --to are required for path query');
-          return;
+          throw new UsageError('--from and --to are required for path query');
         }
         const nodes = queryEngine.findPath(options.from, options.to);
         if (!nodes) {
@@ -191,13 +189,16 @@ export async function queryCommand(
       }
 
       default:
-        logger.error(`Unknown query type: ${type}`);
-        logger.info('Available types: search, callers, callees, cycles, dead-exports, orphans, impact, path');
+        throw new UsageError(`Unknown query type: ${type}. Available: search, callers, callees, cycles, dead-exports, orphans, impact, path`);
     }
-
+  } finally {
     storage.close();
-  } catch (error) {
-    logger.error('Query failed', error);
-    throw error;
+  }
+}
+
+/** "0 callers" of a misspelled name would look like unused code. */
+function requireSymbol(queryEngine: QueryEngine, symbol: string): void {
+  if (queryEngine.findDefinitions(symbol).length === 0) {
+    throw new UsageError(`Symbol not found: ${symbol}. Try: code-brain query --type search --text ${symbol}`);
   }
 }

@@ -4,7 +4,8 @@ import { ConfigManager } from "../../config/index.js";
 import { QueryEngine } from "../../retrieval/query.js";
 import { ExportEngine } from "../../retrieval/export.js";
 import { PythonBridge } from "../../python/index.js";
-import { logger, getDbPath } from "../../utils/index.js";
+import { openIndex } from "../open-index.js";
+import { logger } from "../../utils/index.js";
 import { AnalyticsResult, ProjectMetadata } from "../../types/models.js";
 import { SQLiteStorage } from "../../storage/index.js";
 
@@ -35,7 +36,7 @@ export async function exportCommand(
     // Determine output file: use provided outputFile, or default filename, or null if stdout
     const finalOutputFile = stdout ? undefined : (outputFile || defaultFilename);
 
-    storage = new SQLiteStorage(getDbPath(projectRoot));
+    storage = openIndex(projectRoot);
     const graph = storage.loadGraph(projectRoot);
     const stats = graph.getStats();
     const storedProject = storage.getProject(projectRoot);
