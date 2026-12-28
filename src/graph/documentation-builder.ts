@@ -410,15 +410,16 @@ export class DocumentationBuilder {
     
     // Count symbols with documentation
     const documentsEdges = this.graph.getEdgesByType('DOCUMENTS');
-    const documentedSymbols = new Set(documentsEdges.map(e => e.to));
+    const documented = new Set(documentsEdges.map(e => e.to));
+    const documentedSymbols = codeNodes.filter(n => documented.has(n.id)); // not files, which can be linked too
     
     return {
       totalDocs: docNodes.length,
       totalSections: docNodes.length,
       totalExamples: exampleNodes.length,
-      linkedSymbols: documentedSymbols.size,
+      linkedSymbols: documentedSymbols.length,
       coverage: codeNodes.length > 0 
-        ? (documentedSymbols.size / codeNodes.length) * 100 
+        ? (documentedSymbols.length / codeNodes.length) * 100 
         : 0,
     };
   }
