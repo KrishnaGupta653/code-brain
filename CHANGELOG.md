@@ -32,6 +32,7 @@
 - An open UI refreshes after `index`, `update` or `watch`, even from another process
 
 ### Security
+- Removed `templates/github-action.yml`. A pull request with a crafted file name could run commands in the workflow, and failed checks were reported as a score of 100
 - Updated all packages with known vulnerabilities; `npm audit` went from 34 reports (6 critical) to none. This includes major upgrades of `simple-git`, `adm-zip` and `rimraf`
 - Node 22.12 or newer is now required
 - Removed seven optional grammar packages (Dart, Dockerfile, HCL, SQL, TOML, Vue, YAML) whose requested versions were never published. They never installed, and they broke `npm ci` after any package update
