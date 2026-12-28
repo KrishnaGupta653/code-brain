@@ -1164,7 +1164,7 @@ import json
 
 def analyze_codebase(project_path):
     result = subprocess.run(
-        ['code-brain', 'export', '--path', project_path, '--format', 'json'],
+        ['code-brain', 'export', '--path', project_path, '--format', 'json', '--stdout'],
         capture_output=True,
         text=True
     )
