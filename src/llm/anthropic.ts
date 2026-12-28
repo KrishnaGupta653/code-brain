@@ -145,7 +145,7 @@ export class AnthropicClient {
           tokens,
         };
       }
-    } catch (error) {
+    } catch {
       logger.debug('Failed to parse JSON from summary response');
     }
 

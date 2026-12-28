@@ -106,7 +106,7 @@ export function registerRepoRoutes(app: Express, ctx: ServerContext): void {
               zipUrl = `https://github.com/${repo}/archive/refs/heads/${targetBranch}.zip`;
               try {
                   await downloadZip(zipUrl);
-              } catch (e2: any) {
+              } catch {
                   throw new Error(`Repository not found or branch does not exist (tried main and master).`);
               }
            } else {

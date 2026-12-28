@@ -1405,7 +1405,7 @@ export class SQLiteStorage {
       // Sanitize query for FTS5: remove special characters that cause syntax errors
       // FTS5 special chars: " * ? ( ) [ ] { } ^ $ | \ + -
       const sanitizedQuery = query
-        .replace(/[?"*()[\]{}^$|\\+\-]/g, ' ')  // Replace special chars with space
+        .replace(/[?"*()[\]{}^$|\\+-]/g, ' ')  // Replace special chars with space
         .replace(/\s+/g, ' ')  // Collapse multiple spaces
         .trim();
       

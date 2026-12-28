@@ -133,7 +133,7 @@ function extractApiReferences(text: string): string[] {
   snakeCaseMatches.forEach(ref => references.add(ref));
   
   // Extract HTTP endpoints
-  const endpointPattern = /\b(GET|POST|PUT|DELETE|PATCH)\s+\/[\w\-\/{}:]+/g;
+  const endpointPattern = /\b(GET|POST|PUT|DELETE|PATCH)\s+\/[\w\-/{}:]+/g;
   const endpointMatches = text.match(endpointPattern) || [];
   endpointMatches.forEach(ref => references.add(ref));
   

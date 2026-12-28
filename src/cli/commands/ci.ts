@@ -59,8 +59,8 @@ export async function impactCommand(
 
     // Analyze impact of each changed symbol
     let maxBlastRadius = 0;
-    let totalAffected = new Set<string>();
-    let totalTests = new Set<string>();
+    const totalAffected = new Set<string>();
+    const totalTests = new Set<string>();
 
     for (const symbol of changedSymbols) {
       const analysis = tracer.analyzeImpact(symbol.id);

@@ -25,7 +25,7 @@ export class FallbackParser {
         /func\s+([A-Za-z_$][\w$]*)\s*\(/g, // Swift
         /fun\s+([A-Za-z_$][\w$]*)\s*\(/g, // Kotlin
         /sub\s+([A-Za-z_$][\w$]*)\s*(?:\(|\{)/g, // Perl
-        /(?:public|protected|private)?\s+(?:static\s+)?[\w<>,\s\[\]]+\s+([A-Za-z_$][\w$]*)\s*\(/g, // Java, C#, C++
+        /(?:public|protected|private)?\s+(?:static\s+)?[\w<>,\s[\]]+\s+([A-Za-z_$][\w$]*)\s*\(/g, // Java, C#, C++
       ];
 
       for (const re of funcPatterns) {

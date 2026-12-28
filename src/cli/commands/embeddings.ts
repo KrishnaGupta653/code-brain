@@ -31,7 +31,7 @@ export async function embeddingsCommand(
   const config = configManager.getConfig();
 
   // Get embeddings configuration
-  let embeddingsConfig = config.embeddings || getDefaultEmbeddingConfig();
+  const embeddingsConfig = config.embeddings || getDefaultEmbeddingConfig();
 
   // Ensure required fields are set
   if (embeddingsConfig.enabled === undefined) {

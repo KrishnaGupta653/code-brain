@@ -50,6 +50,8 @@
 - `chat` could drop words from the streamed answer
 - `chat` found no code for most questions unless embeddings were set up, because every word had to match
 - `query --type path` never found a path
+- Markdown files directly in `docs/` and API schemas in the project root were never indexed. They are now found at any depth, and follow the project's `exclude` list
+- Excluding `build` also skipped folders such as `builder/` when looking for docs and schemas
 - Opening a GitHub repository whose default branch is `master` failed, and search found nothing in a repository opened that way
 - The treemap could not be saved as a PNG image, and "Find path" said "-1 steps" when there was no path
 - The first group of the graph could not be opened from the API (`community=0`)

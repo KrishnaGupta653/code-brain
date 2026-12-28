@@ -5,7 +5,6 @@
  */
 
 import fs from 'fs';
-import path from 'path';
 import { createHash } from 'crypto';
 import { logger } from '../utils/logger.js';
 
@@ -355,13 +354,5 @@ export class MarkdownParser {
       .replace(/\s+/g, '-')
       .replace(/-+/g, '-')
       .trim();
-  }
-
-  /**
-   * Check if a file is a markdown file
-   */
-  static isMarkdownFile(filePath: string): boolean {
-    const ext = path.extname(filePath).toLowerCase();
-    return ext === '.md' || ext === '.markdown' || ext === '.mdx';
   }
 }

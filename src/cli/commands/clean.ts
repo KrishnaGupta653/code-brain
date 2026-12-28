@@ -35,7 +35,7 @@ export function registerCleanCommand(program: Command): void {
               size += stats.size;
             }
           }
-        } catch (err) {
+        } catch {
           // Ignore errors
         }
         return size;

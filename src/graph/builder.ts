@@ -2,7 +2,6 @@ import fs from "fs";
 import path from "path";
 import { GraphModel, createGraphEdge, createGraphNode } from "./model.js";
 import { SemanticAnalyzer } from "./semantics.js";
-import { RelationshipAnalyzer } from "./relationships.js";
 import { GraphAnalytics } from "./analytics.js";
 import { addAPISchemas, addDocumentation } from "./docs-and-schemas.js";
 import { BuildProgress, parseFilesParallel, parseFilesSequential } from "./file-parsing.js";
@@ -110,10 +109,6 @@ export class GraphBuilder {
     onProgress?.({ phase: "semantic", message: "Analyzing semantic structure..." });
     const semanticAnalyzer = new SemanticAnalyzer(this.graph, root);
     semanticAnalyzer.analyzeAllNodes();
-
-    // Analyze relationships for explanations
-    const relationshipAnalyzer = new RelationshipAnalyzer(this.graph);
-    relationshipAnalyzer.analyzeAllEdges();
 
     // Run graph analytics (PageRank, dead code, cycles, bridges)
     logger.info("Running graph analytics...");

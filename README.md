@@ -227,7 +227,6 @@ code-brain/
 │   ├── config/
 │   ├── graph/
 │   ├── parser/
-│   ├── provenance/
 │   ├── python/
 │   ├── retrieval/
 │   ├── server/

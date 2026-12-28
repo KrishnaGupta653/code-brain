@@ -196,7 +196,7 @@ export function registerAnalysisRoutes(app: Express, ctx: ServerContext): void {
         data: 3, models: 3, store: 3, schemas: 3,
         config: 5, test: 6, tests: 6,
       };
-      function detectLayerLocal(filePath: string): string {
+      const detectLayerLocal = (filePath: string): string => {
         const l = filePath.toLowerCase();
         if (l.includes('/test') || l.includes('__tests__')) return 'test';
         if (l.includes('/ui/') || l.includes('/views/') || l.includes('/pages/')) return 'ui';
@@ -206,7 +206,7 @@ export function registerAnalysisRoutes(app: Express, ctx: ServerContext): void {
         if (l.includes('/data') || l.includes('/model') || l.includes('/store') || l.includes('/schema')) return 'data';
         if (l.includes('/config') || l.includes('/settings')) return 'config';
         return 'utils';
-      }
+      };
       const edgesArr = ctx.graph.getEdges().filter(e => ['IMPORTS','DEPENDS_ON'].includes(e.type) && e.resolved);
       const violations: Array<{ from: string; fromLayer: string; to: string; toLayer: string; suggestion: string }> = [];
       edgesArr.forEach(edge => {

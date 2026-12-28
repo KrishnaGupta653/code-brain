@@ -45,7 +45,7 @@ export function getDbPath(projectRoot: string, customDbPath?: string): string {
       if (config.dbPath) {
         return config.dbPath;
       }
-    } catch (error) {
+    } catch {
       // If config is invalid, continue to check fallback
     }
   }
@@ -59,7 +59,7 @@ export function getDbPath(projectRoot: string, customDbPath?: string): string {
       if (config.dbPath) {
         return config.dbPath;
       }
-    } catch (error) {
+    } catch {
       // If config is invalid, fall back to default
     }
   }

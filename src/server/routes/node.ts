@@ -101,7 +101,7 @@ export function registerNodeRoutes(app: Express, ctx: ServerContext): void {
           endLine: node.location.endLine,
           language: detectLanguage(node.location.file),
         });
-      } catch (error) {
+      } catch {
         res.status(500).json({ error: "Failed to read source file" });
       }
       return;
