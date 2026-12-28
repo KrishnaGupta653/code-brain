@@ -268,7 +268,7 @@ export function GraphStage({
     ['For AI assistants', 'JSON sized for an LLM prompt', exportAIJSON],
     ['Markdown report', 'Summary of hubs and issues', () => exportMarkdown(visualPayload)],
     ['Graph data', 'Nodes and links as JSON', () => exportJSON(vizType, visualPayload)],
-    ['PNG image', 'Current view', () => exportPNG(vizType, isSigmaViz, sigmaRef, d3StageRef)],
+    ['PNG image', 'Current view', () => exportPNG(vizType, isSigmaViz, sigmaRef, isTreemapViz ? treemapRef : d3StageRef)],
     ...(isD3Viz ? [['SVG image', 'Current view, scalable', () => exportSVG(vizType, d3StageRef)] as [string, string, () => void]] : []),
   ];
 

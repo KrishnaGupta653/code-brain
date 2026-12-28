@@ -51,6 +51,7 @@
 - `chat` found no code for most questions unless embeddings were set up, because every word had to match
 - `query --type path` never found a path
 - Opening a GitHub repository whose default branch is `master` failed, and search found nothing in a repository opened that way
+- The treemap could not be saved as a PNG image, and "Find path" said "-1 steps" when there was no path
 - The first group of the graph could not be opened from the API (`community=0`)
 - A malformed request got an HTML error page that could show local file paths, and unknown `/api` addresses got the UI page. Both now answer with a JSON error
 - `--focus <folder>` exported nothing, in the CLI, the MCP server and the UI

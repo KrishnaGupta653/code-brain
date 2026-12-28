@@ -195,9 +195,13 @@ function App() {
       const data = await api<{ path: Array<string | GraphNode> }>(`/api/path?${new URLSearchParams({ from: from.id, to: to.id })}`);
       const ids = data.path.map((node) => typeof node === "string" ? node : node.id);
       const files = data.path.map((node) => typeof node === "string" ? payload?.nodes.find((n) => n.id === node) : node).map((node) => nodeFilePath(node));
+      if (ids.length === 0) {
+        showNotification(`No path from ${from.name} to ${to.name}`, "error");
+        return;
+      }
       setOverlay({ kind: "path", sourceId: from.id, nodes: new Set(ids), files: new Set(files), text: `${from.name} reaches ${to.name} in ${ids.length - 1} steps` });
-    } catch {
-      showNotification(`No path from ${from.name} to ${to.name}`, "error");
+    } catch (err) {
+      showNotification(err instanceof Error ? err.message : "Path search failed", "error");
     }
   };
 
