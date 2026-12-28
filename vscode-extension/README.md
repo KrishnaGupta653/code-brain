@@ -38,7 +38,11 @@ Highlights critical architectural points (bridge nodes) that connect major compo
 
 1. **code-brain CLI** must be installed:
    ```bash
-   npm install -g code-brain
+   git clone https://github.com/KrishnaGupta653/code-brain.git
+   cd code-brain
+   npm install
+   npm run build
+   npm link
    ```
 
 2. **Index your project**:

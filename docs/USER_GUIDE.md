@@ -1189,15 +1189,20 @@ jobs:
   analyze:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v7
       
       - name: Setup Node.js
-        uses: actions/setup-node@v2
+        uses: actions/setup-node@v7
         with:
           node-version: '22'
       
       - name: Install code-brain
-        run: npm install -g code-brain
+        run: |
+          git clone --depth 1 https://github.com/KrishnaGupta653/code-brain.git "$RUNNER_TEMP/code-brain"
+          cd "$RUNNER_TEMP/code-brain"
+          npm ci
+          npm run build:server
+          npm link
       
       - name: Analyze codebase
         run: |
@@ -1206,7 +1211,7 @@ jobs:
           code-brain export --format json -o graph.json
       
       - name: Upload artifact
-        uses: actions/upload-artifact@v2
+        uses: actions/upload-artifact@v7
         with:
           name: code-graph
           path: graph.json
